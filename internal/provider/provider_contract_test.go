@@ -26,6 +26,7 @@ var expectedResources = []string{
 	"unionai_api_key",
 	"unionai_application",
 	"unionai_application_access",
+	"unionai_cluster",
 	"unionai_node_groups",
 	"unionai_policy",
 	"unionai_project",

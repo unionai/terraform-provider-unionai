@@ -72,6 +72,7 @@ operations on resources in the allowed organizations.
 - `unionai_queue` - Manage queues (concurrency, priority, fairness, cluster routing)
 - `unionai_settings_override` - Manage run defaults (default queue, storage locations, service account) at org, domain or project scope
 - `unionai_node_groups` - Manage the node groups declared on a customer-managed cluster
+- `unionai_cluster` - Register a dataplane cluster with the control plane
 
 ## Available Data Sources
 
