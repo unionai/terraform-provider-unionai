@@ -14,6 +14,13 @@ resource "unionai_queue" "example" {
     memory            = "64Gi"
     ephemeral_storage = "1Ti"
   }
+
+  max_accelerators = [
+    {
+      device = "nvidia-tesla-a100"
+      count  = 4
+    }
+  ]
   scheduling = "strict_fifo"
 }
 

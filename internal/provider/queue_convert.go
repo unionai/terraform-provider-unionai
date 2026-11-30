@@ -7,9 +7,11 @@ import (
 	"time"
 
 	core "github.com/flyteorg/flyte/v2/gen/go/flyteidl2/core"
+	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	cluster "github.com/unionai/cloud/gen/pb-go/cluster"
 	"github.com/unionai/cloud/gen/pb-go/common"
 	"github.com/unionai/cloud/gen/pb-go/queue"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -22,6 +24,20 @@ const defaultClusterPoolName = "default"
 // wildcardCluster routes a queue to every enabled and healthy cluster in its pool. When present
 // it must be the only entry in the cluster list.
 const wildcardCluster = "*"
+
+type queueAcceleratorModel struct {
+	DeviceClass   types.String `tfsdk:"device_class"`
+	Device        types.String `tfsdk:"device"`
+	PartitionSize types.String `tfsdk:"partition_size"`
+	Count         types.Int64  `tfsdk:"count"`
+}
+
+var queueAcceleratorObjectType = types.ObjectType{AttrTypes: map[string]attr.Type{
+	"device_class":   types.StringType,
+	"device":         types.StringType,
+	"partition_size": types.StringType,
+	"count":          types.Int64Type,
+}}
 
 // queueNameReservedNote spells out the consequence shared by every destroy path where the queue
 // outlives the Terraform resource: the name stays taken, so recreating it needs an import.
@@ -111,6 +127,102 @@ func queueMaxResourcesToTerraform(ctx context.Context, entries []*core.Resources
 	return types.MapValueFrom(ctx, types.StringType, resources)
 }
 
+func queueAcceleratorsFromTerraform(ctx context.Context, value types.List) ([]*cluster.AcceleratorCapacity, diag.Diagnostics) {
+	var diags diag.Diagnostics
+	if value.IsNull() || value.IsUnknown() {
+		return nil, diags
+	}
+	var models []queueAcceleratorModel
+	diags.Append(value.ElementsAs(ctx, &models, false)...)
+	if diags.HasError() {
+		return nil, diags
+	}
+
+	classes := map[string]core.GPUAccelerator_DeviceClass{
+		"NVIDIA_GPU":    core.GPUAccelerator_NVIDIA_GPU,
+		"GOOGLE_TPU":    core.GPUAccelerator_GOOGLE_TPU,
+		"AMAZON_NEURON": core.GPUAccelerator_AMAZON_NEURON,
+		"AMD_GPU":       core.GPUAccelerator_AMD_GPU,
+		"HABANA_GAUDI":  core.GPUAccelerator_HABANA_GAUDI,
+	}
+	seen := make(map[string]struct{}, len(models))
+	entries := make([]*cluster.AcceleratorCapacity, 0, len(models))
+	for i, model := range models {
+		className := model.DeviceClass.ValueString()
+		if model.DeviceClass.IsNull() || className == "" {
+			className = "NVIDIA_GPU"
+		}
+		deviceClass, ok := classes[className]
+		if !ok {
+			diags.AddAttributeError(path.Root("max_accelerators").AtListIndex(i).AtName("device_class"), "Invalid accelerator class", fmt.Sprintf("Unknown device class %q. Valid values are NVIDIA_GPU, GOOGLE_TPU, AMAZON_NEURON, AMD_GPU, and HABANA_GAUDI.", className))
+			continue
+		}
+		if model.Count.IsNull() || model.Count.IsUnknown() || model.Count.ValueInt64() <= 0 {
+			diags.AddAttributeError(path.Root("max_accelerators").AtListIndex(i).AtName("count"), "Invalid accelerator cap", "count must be a positive integer.")
+			continue
+		}
+		device := ""
+		if !model.Device.IsNull() && !model.Device.IsUnknown() {
+			device = model.Device.ValueString()
+		}
+		partitionSize := ""
+		if !model.PartitionSize.IsNull() && !model.PartitionSize.IsUnknown() {
+			partitionSize = model.PartitionSize.ValueString()
+			if partitionSize == "" || strings.TrimSpace(partitionSize) != partitionSize {
+				diags.AddAttributeError(path.Root("max_accelerators").AtListIndex(i).AtName("partition_size"), "Invalid partition size", "partition_size must be non-empty and must not have leading or trailing whitespace.")
+				continue
+			}
+		}
+		if device == "" && deviceClass != core.GPUAccelerator_NVIDIA_GPU {
+			diags.AddAttributeError(path.Root("max_accelerators").AtListIndex(i).AtName("device"), "Device required", "A device model is required for accelerator classes other than NVIDIA_GPU.")
+			continue
+		}
+		selector := fmt.Sprintf("%d/%s/%s", deviceClass, device, partitionSize)
+		if _, duplicate := seen[selector]; duplicate {
+			diags.AddAttributeError(path.Root("max_accelerators").AtListIndex(i), "Duplicate accelerator cap", "Each device class, device, and partition size combination may appear only once.")
+			continue
+		}
+		seen[selector] = struct{}{}
+
+		accelerator := &core.GPUAccelerator{Device: device, DeviceClass: deviceClass}
+		if partitionSize == "" {
+			accelerator.PartitionSizeValue = &core.GPUAccelerator_Unpartitioned{Unpartitioned: true}
+		} else {
+			accelerator.PartitionSizeValue = &core.GPUAccelerator_PartitionSize{PartitionSize: partitionSize}
+		}
+		entries = append(entries, &cluster.AcceleratorCapacity{Accelerator: accelerator, Count: model.Count.ValueInt64()})
+	}
+	return entries, diags
+}
+
+func queueAcceleratorsToTerraform(ctx context.Context, entries []*cluster.AcceleratorCapacity) (types.List, diag.Diagnostics) {
+	models := make([]queueAcceleratorModel, 0, len(entries))
+	for _, entry := range entries {
+		if entry == nil || entry.GetAccelerator() == nil {
+			continue
+		}
+		acc := entry.GetAccelerator()
+		className := core.GPUAccelerator_DeviceClass_name[int32(acc.GetDeviceClass())]
+		if className == "" {
+			className = fmt.Sprintf("UNKNOWN_%d", acc.GetDeviceClass())
+		}
+		model := queueAcceleratorModel{
+			DeviceClass:   types.StringValue(className),
+			Device:        types.StringNull(),
+			PartitionSize: types.StringNull(),
+			Count:         types.Int64Value(entry.GetCount()),
+		}
+		if acc.GetDevice() != "" {
+			model.Device = types.StringValue(acc.GetDevice())
+		}
+		if acc.GetPartitionSize() != "" {
+			model.PartitionSize = types.StringValue(acc.GetPartitionSize())
+		}
+		models = append(models, model)
+	}
+	return types.ListValueFrom(ctx, queueAcceleratorObjectType, models)
+}
+
 func queueStateToTerraform(s queue.QueueState) types.String {
 	return enumToTerraform(queue.QueueState_name[int32(s)], statePrefix)
 }
@@ -191,6 +303,8 @@ func buildQueueSpec(ctx context.Context, data *QueueResourceModel) (*queue.Queue
 	if !data.MaxResources.IsNull() && !data.MaxResources.IsUnknown() {
 		diags.Append(data.MaxResources.ElementsAs(ctx, &maxResources, false)...)
 	}
+	maxAccelerators, acceleratorDiags := queueAcceleratorsFromTerraform(ctx, data.MaxAccelerators)
+	diags.Append(acceleratorDiags...)
 	resourceNames := map[string]core.Resources_ResourceName{
 		"cpu":               core.Resources_CPU,
 		"memory":            core.Resources_MEMORY,
@@ -233,6 +347,7 @@ func buildQueueSpec(ctx context.Context, data *QueueResourceModel) (*queue.Queue
 		Fairness:          fairness,
 		Scheduling:        scheduling,
 		MaxResources:      resourceEntries,
+		MaxAccelerators:   maxAccelerators,
 		Clusters:          clusters,
 		ClusterPoolName:   data.ClusterPoolName.ValueString(),
 	}, diags
@@ -278,6 +393,8 @@ func applyQueueToModel(data *QueueResourceModel, q *queue.Queue) diag.Diagnostic
 	}
 	var mapDiags diag.Diagnostics
 	data.MaxResources, mapDiags = types.MapValueFrom(context.Background(), types.StringType, maxResources)
+	diags.Append(mapDiags...)
+	data.MaxAccelerators, mapDiags = queueAcceleratorsToTerraform(context.Background(), spec.GetMaxAccelerators())
 	diags.Append(mapDiags...)
 	if data.Drain.IsNull() || data.Drain.IsUnknown() {
 		data.Drain = types.BoolValue(false)

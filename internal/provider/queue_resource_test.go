@@ -11,6 +11,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
+	cluster "github.com/unionai/cloud/gen/pb-go/cluster"
 	"github.com/unionai/cloud/gen/pb-go/common"
 	"github.com/unionai/cloud/gen/pb-go/queue"
 	"google.golang.org/grpc"
@@ -73,6 +74,15 @@ func sampleQueue(name string, state queue.QueueState) *queue.Queue {
 	}
 }
 
+func sampleQueueWithAcceleratorCap(name string, state queue.QueueState) *queue.Queue {
+	q := sampleQueue(name, state)
+	q.Spec.MaxAccelerators = []*cluster.AcceleratorCapacity{{
+		Accelerator: &core.GPUAccelerator{Device: "nvidia-tesla-a100", DeviceClass: core.GPUAccelerator_NVIDIA_GPU, PartitionSizeValue: &core.GPUAccelerator_Unpartitioned{Unpartitioned: true}},
+		Count:       2,
+	}}
+	return q
+}
+
 func TestQueueResource_Metadata(t *testing.T) {
 	r := NewQueueResource()
 	req := resource.MetadataRequest{ProviderTypeName: "unionai"}
@@ -93,7 +103,7 @@ func TestQueueResource_Schema(t *testing.T) {
 	for _, attr := range []string{
 		"id", "name", "cluster_pool_name", "clusters", "run_concurrency",
 		"action_concurrency", "depth", "priority", "fairness", "drain", "state",
-		"scheduling", "max_resources",
+		"scheduling", "max_resources", "max_accelerators",
 		"cluster_managed", "available_clusters", "created_at", "updated_at", "deleted_at",
 	} {
 		if _, ok := s.Schema.Attributes[attr]; !ok {
@@ -135,6 +145,7 @@ func TestQueueResource_Create(t *testing.T) {
 			name: "batch", pool: "default", clusters: []string{"*"},
 			runConcurrency: 5, depth: 100, priority: "max", fairness: "round_robin",
 			scheduling: "greedy_capacity", maxResources: map[string]string{"cpu": "16", "memory": "64Gi"},
+			maxAccelerators: []acceleratorPlanValue{{deviceClass: "NVIDIA_GPU", device: "nvidia-tesla-a100", count: 2}},
 		}),
 	}, resp)
 
@@ -178,6 +189,9 @@ func TestQueueResource_Create(t *testing.T) {
 		if caps[core.Resources_CPU] != "16" || caps[core.Resources_MEMORY] != "64Gi" {
 			t.Errorf("unexpected resource caps: %v", caps)
 		}
+	}
+	if len(spec.GetMaxAccelerators()) != 1 || spec.GetMaxAccelerators()[0].GetAccelerator().GetDevice() != "nvidia-tesla-a100" || spec.GetMaxAccelerators()[0].GetCount() != 2 {
+		t.Errorf("unexpected accelerator caps: %v", spec.GetMaxAccelerators())
 	}
 	if spec.GetClusterPoolName() != "default" {
 		t.Errorf("expected cluster pool 'default', got %q", spec.GetClusterPoolName())
@@ -771,6 +785,7 @@ func queueObjectType() tftypes.Object {
 			"fairness":           tftypes.String,
 			"scheduling":         tftypes.String,
 			"max_resources":      tftypes.Map{ElementType: tftypes.String},
+			"max_accelerators":   tftypes.List{ElementType: queueAcceleratorObjectTftype()},
 			"drain":              tftypes.Bool,
 			"state":              tftypes.String,
 			"cluster_managed":    tftypes.Bool,
@@ -793,7 +808,44 @@ type queuePlanValues struct {
 	fairness          string
 	scheduling        string
 	maxResources      map[string]string
+	maxAccelerators   []acceleratorPlanValue
 	drain             bool
+}
+
+type acceleratorPlanValue struct {
+	deviceClass   string
+	device        string
+	partitionSize string
+	count         int64
+}
+
+func queueAcceleratorObjectTftype() tftypes.Object {
+	return tftypes.Object{AttributeTypes: map[string]tftypes.Type{
+		"device_class":   tftypes.String,
+		"device":         tftypes.String,
+		"partition_size": tftypes.String,
+		"count":          tftypes.Number,
+	}}
+}
+
+func acceleratorListValue(items []acceleratorPlanValue) tftypes.Value {
+	values := make([]tftypes.Value, 0, len(items))
+	for _, item := range items {
+		values = append(values, tftypes.NewValue(queueAcceleratorObjectTftype(), map[string]tftypes.Value{
+			"device_class":   tftypes.NewValue(tftypes.String, item.deviceClass),
+			"device":         tftypes.NewValue(tftypes.String, nullableString(item.device)),
+			"partition_size": tftypes.NewValue(tftypes.String, nullableString(item.partitionSize)),
+			"count":          tftypes.NewValue(tftypes.Number, item.count),
+		}))
+	}
+	return tftypes.NewValue(tftypes.List{ElementType: queueAcceleratorObjectTftype()}, values)
+}
+
+func nullableString(value string) interface{} {
+	if value == "" {
+		return nil
+	}
+	return value
 }
 
 func stringSetValue(items []string) tftypes.Value {
@@ -835,6 +887,7 @@ func newQueuePlan(t *testing.T, v queuePlanValues) tfsdk.Plan {
 			"fairness":           tftypes.NewValue(tftypes.String, v.fairness),
 			"scheduling":         tftypes.NewValue(tftypes.String, schedulingOrDefault(v.scheduling)),
 			"max_resources":      stringMapValue(v.maxResources),
+			"max_accelerators":   acceleratorListValue(v.maxAccelerators),
 			"drain":              tftypes.NewValue(tftypes.Bool, v.drain),
 			"state":              tftypes.NewValue(tftypes.String, nil),
 			"cluster_managed":    tftypes.NewValue(tftypes.Bool, nil),
@@ -877,6 +930,7 @@ func newQueueStateWithPoolStateDrain(t *testing.T, name, pool, state string, clu
 			"fairness":           tftypes.NewValue(tftypes.String, "round_robin"),
 			"scheduling":         tftypes.NewValue(tftypes.String, "default"),
 			"max_resources":      stringMapValue(map[string]string{}),
+			"max_accelerators":   acceleratorListValue(nil),
 			"drain":              tftypes.NewValue(tftypes.Bool, drain),
 			"state":              tftypes.NewValue(tftypes.String, state),
 			"cluster_managed":    tftypes.NewValue(tftypes.Bool, clusterManaged),

@@ -30,7 +30,7 @@ func TestQueueDataSource_Schema(t *testing.T) {
 
 	for _, attr := range []string{
 		"id", "cluster_pool_name", "clusters", "run_concurrency", "action_concurrency",
-		"depth", "priority", "fairness", "scheduling", "max_resources", "state", "cluster_managed", "available_clusters",
+		"depth", "priority", "fairness", "scheduling", "max_resources", "max_accelerators", "state", "cluster_managed", "available_clusters",
 		"created_at", "updated_at", "deleted_at",
 	} {
 		if _, ok := s.Schema.Attributes[attr]; !ok {
@@ -51,7 +51,7 @@ func TestQueueDataSource_Read(t *testing.T) {
 				if req.GetId().GetName() != "batch" || req.GetId().GetOrganization() != "acme" {
 					t.Errorf("unexpected lookup: %+v", req.GetId())
 				}
-				return &queue.GetQueueResponse{Queue: sampleQueue("batch", queue.QueueState_QUEUE_STATE_DRAINING)}, nil
+				return &queue.GetQueueResponse{Queue: sampleQueueWithAcceleratorCap("batch", queue.QueueState_QUEUE_STATE_DRAINING)}, nil
 			},
 		},
 	}
@@ -75,6 +75,13 @@ func TestQueueDataSource_Read(t *testing.T) {
 	}
 	if data.ClusterPoolName.ValueString() != "default" {
 		t.Errorf("expected cluster pool 'default', got %q", data.ClusterPoolName.ValueString())
+	}
+	var accelerators []queueAcceleratorModel
+	if diags := data.MaxAccelerators.ElementsAs(context.Background(), &accelerators, false); diags.HasError() {
+		t.Fatalf("could not read max_accelerators: %v", diags.Errors())
+	}
+	if len(accelerators) != 1 || accelerators[0].Device.ValueString() != "nvidia-tesla-a100" || accelerators[0].Count.ValueInt64() != 2 {
+		t.Errorf("unexpected max_accelerators: %+v", accelerators)
 	}
 	if len(data.AvailableClusters.Elements()) != 1 {
 		t.Errorf("expected one available cluster, got %d", len(data.AvailableClusters.Elements()))
@@ -123,6 +130,7 @@ func queueDataSourceObjectType() tftypes.Object {
 			"fairness":           tftypes.String,
 			"scheduling":         tftypes.String,
 			"max_resources":      tftypes.Map{ElementType: tftypes.String},
+			"max_accelerators":   tftypes.List{ElementType: queueAcceleratorObjectTftype()},
 			"state":              tftypes.String,
 			"cluster_managed":    tftypes.Bool,
 			"available_clusters": tftypes.Set{ElementType: tftypes.String},
@@ -137,6 +145,7 @@ func newQueueDataSourceConfig(t *testing.T, name string) tfsdk.Config {
 	t.Helper()
 	nullSet := tftypes.NewValue(tftypes.Set{ElementType: tftypes.String}, nil)
 	nullMap := tftypes.NewValue(tftypes.Map{ElementType: tftypes.String}, nil)
+	nullAccelerators := tftypes.NewValue(tftypes.List{ElementType: queueAcceleratorObjectTftype()}, nil)
 	return tfsdk.Config{
 		Schema: queueDataSourceSchema(t).Schema,
 		Raw: tftypes.NewValue(queueDataSourceObjectType(), map[string]tftypes.Value{
@@ -150,6 +159,7 @@ func newQueueDataSourceConfig(t *testing.T, name string) tfsdk.Config {
 			"fairness":           tftypes.NewValue(tftypes.String, nil),
 			"scheduling":         tftypes.NewValue(tftypes.String, nil),
 			"max_resources":      nullMap,
+			"max_accelerators":   nullAccelerators,
 			"state":              tftypes.NewValue(tftypes.String, nil),
 			"cluster_managed":    tftypes.NewValue(tftypes.Bool, nil),
 			"available_clusters": nullSet,
