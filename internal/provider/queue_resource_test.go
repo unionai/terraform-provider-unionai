@@ -416,6 +416,82 @@ func TestQueueResource_UpdateSendsClusterPool(t *testing.T) {
 	}
 }
 
+func TestQueueResource_UpdatePreservesUnknownMaxResourcesAndAllowsClear(t *testing.T) {
+	current := sampleQueue("batch", queue.QueueState_QUEUE_STATE_ACTIVE)
+	current.Spec.MaxResources = []*core.Resources_ResourceEntry{{Name: core.Resources_CPU, Value: "16"}}
+
+	t.Run("unknown plan keeps current caps", func(t *testing.T) {
+		var captured *queue.UpdateQueueRequest
+		r := &QueueResource{
+			org: "acme",
+			conn: &mockQueueClient{
+				getFn: func(ctx context.Context, req *queue.GetQueueRequest) (*queue.GetQueueResponse, error) {
+					return &queue.GetQueueResponse{Queue: current}, nil
+				},
+				updateFn: func(ctx context.Context, req *queue.UpdateQueueRequest) (*queue.UpdateQueueResponse, error) {
+					captured = req
+					updated := sampleQueue("batch", queue.QueueState_QUEUE_STATE_ACTIVE)
+					updated.Spec = req.GetSpec()
+					return &queue.UpdateQueueResponse{Queue: updated}, nil
+				},
+			},
+		}
+
+		plan := newQueuePlan(t, queuePlanValues{
+			name: "batch", pool: "default", clusters: []string{"*"},
+			runConcurrency: 5, depth: 100, priority: "max", fairness: "round_robin",
+			maxResourcesUnknown: true,
+		})
+		resp := &resource.UpdateResponse{State: tfsdk.State{Schema: queueSchema(t).Schema}}
+		r.Update(context.Background(), resource.UpdateRequest{Plan: plan}, resp)
+
+		if resp.Diagnostics.HasError() {
+			t.Fatalf("Update() errors: %v", resp.Diagnostics.Errors())
+		}
+		if captured == nil {
+			t.Fatal("UpdateQueue was not called")
+		}
+		caps := captured.GetSpec().GetMaxResources()
+		if len(caps) != 1 || caps[0].GetName() != core.Resources_CPU || caps[0].GetValue() != "16" {
+			t.Fatalf("expected existing CPU cap to be preserved, got %v", caps)
+		}
+	})
+
+	t.Run("known empty map clears current caps", func(t *testing.T) {
+		var captured *queue.UpdateQueueRequest
+		r := &QueueResource{
+			org: "acme",
+			conn: &mockQueueClient{
+				updateFn: func(ctx context.Context, req *queue.UpdateQueueRequest) (*queue.UpdateQueueResponse, error) {
+					captured = req
+					updated := sampleQueue("batch", queue.QueueState_QUEUE_STATE_ACTIVE)
+					updated.Spec = req.GetSpec()
+					return &queue.UpdateQueueResponse{Queue: updated}, nil
+				},
+			},
+		}
+
+		resp := &resource.UpdateResponse{State: tfsdk.State{Schema: queueSchema(t).Schema}}
+		r.Update(context.Background(), resource.UpdateRequest{
+			Plan: newQueuePlan(t, queuePlanValues{
+				name: "batch", pool: "default", clusters: []string{"*"},
+				runConcurrency: 5, depth: 100, priority: "max", fairness: "round_robin",
+				maxResources: map[string]string{},
+			}),
+		}, resp)
+
+		if resp.Diagnostics.HasError() {
+			t.Fatalf("Update() errors: %v", resp.Diagnostics.Errors())
+		}
+		if captured == nil {
+			t.Fatal("UpdateQueue was not called")
+		}
+		if caps := captured.GetSpec().GetMaxResources(); len(caps) != 0 {
+			t.Fatalf("expected explicit empty map to clear caps, got %v", caps)
+		}
+	})
+}
+
 func TestQueueResource_UpdateDrainsWhenRequested(t *testing.T) {
 	var captured *queue.UpdateQueueStateRequest
 	r := &QueueResource{
@@ -798,18 +874,19 @@ func queueObjectType() tftypes.Object {
 }
 
 type queuePlanValues struct {
-	name              string
-	pool              string
-	clusters          []string
-	runConcurrency    int64
-	actionConcurrency int64
-	depth             int64
-	priority          string
-	fairness          string
-	scheduling        string
-	maxResources      map[string]string
-	maxAccelerators   []acceleratorPlanValue
-	drain             bool
+	name                string
+	pool                string
+	clusters            []string
+	runConcurrency      int64
+	actionConcurrency   int64
+	depth               int64
+	priority            string
+	fairness            string
+	scheduling          string
+	maxResources        map[string]string
+	maxResourcesUnknown bool
+	maxAccelerators     []acceleratorPlanValue
+	drain               bool
 }
 
 type acceleratorPlanValue struct {
@@ -873,6 +950,10 @@ func schedulingOrDefault(value string) string {
 
 func newQueuePlan(t *testing.T, v queuePlanValues) tfsdk.Plan {
 	t.Helper()
+	maxResources := stringMapValue(v.maxResources)
+	if v.maxResourcesUnknown {
+		maxResources = tftypes.NewValue(tftypes.Map{ElementType: tftypes.String}, tftypes.UnknownValue)
+	}
 	return tfsdk.Plan{
 		Schema: queueSchema(t).Schema,
 		Raw: tftypes.NewValue(queueObjectType(), map[string]tftypes.Value{
@@ -886,7 +967,7 @@ func newQueuePlan(t *testing.T, v queuePlanValues) tfsdk.Plan {
 			"priority":           tftypes.NewValue(tftypes.String, v.priority),
 			"fairness":           tftypes.NewValue(tftypes.String, v.fairness),
 			"scheduling":         tftypes.NewValue(tftypes.String, schedulingOrDefault(v.scheduling)),
-			"max_resources":      stringMapValue(v.maxResources),
+			"max_resources":      maxResources,
 			"max_accelerators":   acceleratorListValue(v.maxAccelerators),
 			"drain":              tftypes.NewValue(tftypes.Bool, v.drain),
 			"state":              tftypes.NewValue(tftypes.String, nil),
