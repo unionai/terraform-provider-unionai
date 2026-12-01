@@ -12,7 +12,8 @@ permissions:
   contents: read
 
 jobs:
-  test:
+  # Fast checks that need neither Terraform nor a control plane.
+  static:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
@@ -21,4 +22,39 @@ jobs:
           go-version-file: 'go.mod'
           cache: true
       - run: go build ./...
-      - run: go test -v ./...
+      - run: go vet ./...
+      - name: go.mod and go.sum are tidy
+        run: go mod tidy -diff
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: v2.5.0
+      - name: Release configuration is valid
+        uses: goreleaser/goreleaser-action@e435ccd777264be153ace6237001ef4d979d3a7a # v6.4.0
+        with:
+          args: check
+
+  # Unit tests, schema contract tests, and the tests that drive the real Terraform CLI against an
+  # in-process fake control plane. Acceptance tests (TestAcc*) need a live control plane and skip.
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        terraform:
+          - '1.6.*'
+          - 'latest'
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+      - uses: actions/setup-go@44694675825211faa026b3c33043df3e48a5fa00 # v6.0.0
+        with:
+          go-version-file: 'go.mod'
+          cache: true
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ matrix.terraform }}
+          # The wrapper script breaks terraform-plugin-testing, which execs the binary directly.
+          terraform_wrapper: false
+      - run: go test -v -race -cover ./...
+        env:
+          # A missing Terraform CLI fails the Terraform-driven tests instead of skipping them.
+          REQUIRE_TERRAFORM: '1'

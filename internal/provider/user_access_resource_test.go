@@ -134,7 +134,7 @@ func TestUserAccessResource_Create_InvalidatesCache(t *testing.T) {
 
 	state := newUserAccessState(t, "alice", "my-policy")
 	createResp := &resource.CreateResponse{State: tfsdk.State{Schema: state.Schema}}
-	r.Create(context.Background(), resource.CreateRequest{Plan: tfsdk.Plan{Schema: state.Schema, Raw: state.Raw}}, createResp)
+	r.Create(context.Background(), resource.CreateRequest{Plan: tfsdk.Plan(state)}, createResp)
 	if createResp.Diagnostics.HasError() {
 		t.Fatalf("Create() returned errors: %v", createResp.Diagnostics.Errors())
 	}
