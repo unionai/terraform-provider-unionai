@@ -9,6 +9,7 @@ replace github.com/flyteorg/flyte/v2/gen/go/flyteidl2 => ./proto/flyteidl2
 require (
 	github.com/coreos/go-oidc/v3 v3.15.0
 	github.com/flyteorg/flyte/flyteidl v1.16.1
+	github.com/flyteorg/flyte/v2/gen/go/flyteidl2 v0.0.0-00010101000000-000000000000
 	github.com/hashicorp/terraform-plugin-framework v1.16.1
 	github.com/hashicorp/terraform-plugin-framework-validators v0.19.0
 	github.com/hashicorp/terraform-plugin-go v0.29.0
@@ -27,7 +28,6 @@ require (
 	github.com/apparentlymart/go-textseg/v15 v15.0.0 // indirect
 	github.com/cloudflare/circl v1.6.1 // indirect
 	github.com/fatih/color v1.16.0 // indirect
-	github.com/flyteorg/flyte/v2/gen/go/flyteidl2 v0.0.0-00010101000000-000000000000 // indirect
 	github.com/go-jose/go-jose/v4 v4.1.1 // indirect
 	github.com/golang/protobuf v1.5.4 // indirect
 	github.com/google/go-cmp v0.7.0 // indirect

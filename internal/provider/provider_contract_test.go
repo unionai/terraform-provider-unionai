@@ -31,6 +31,7 @@ var expectedResources = []string{
 	"unionai_project_domain_attributes",
 	"unionai_queue",
 	"unionai_role",
+	"unionai_settings_override",
 	"unionai_task_environment",
 	"unionai_user",
 	"unionai_user_access",

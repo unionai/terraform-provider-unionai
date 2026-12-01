@@ -151,6 +151,7 @@ func (p *UnionaiProvider) Resources(ctx context.Context) []func() resource.Resou
 		NewTaskEnvironmentResource,
 		NewProjectDomainAttributesResource,
 		NewQueueResource,
+		NewSettingsOverrideResource,
 		NewNodeGroupsResource,
 	}
 }
