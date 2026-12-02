@@ -226,6 +226,9 @@ func (r *ProjectResource) Delete(ctx context.Context, req resource.DeleteRequest
 	}
 
 	project.State = admin.Project_ARCHIVED
+	// GetProject returns the system-wide domains, and UpdateProject rejects a request that
+	// carries any.
+	project.Domains = nil
 
 	_, err = r.conn.UpdateProject(ctx, project)
 	if err != nil {
