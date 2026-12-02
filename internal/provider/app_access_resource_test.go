@@ -17,9 +17,9 @@ import (
 // mockAuthorizerClient implements the subset of AuthorizerServiceClient used by AppAccessResource.
 type mockAuthorizerClient struct {
 	authorizer.AuthorizerServiceClient
-	assignFn     func(ctx context.Context, req *authorizer.AssignIdentityRequest) (*authorizer.AssignIdentityResponse, error)
-	unassignFn   func(ctx context.Context, req *authorizer.UnassignIdentityRequest) (*authorizer.UnassignIdentityResponse, error)
-	getAssignFn  func(ctx context.Context, req *authorizer.GetIdentityAssignmentRequest) (*authorizer.GetIdentityAssignmentResponse, error)
+	assignFn    func(ctx context.Context, req *authorizer.AssignIdentityRequest) (*authorizer.AssignIdentityResponse, error)
+	unassignFn  func(ctx context.Context, req *authorizer.UnassignIdentityRequest) (*authorizer.UnassignIdentityResponse, error)
+	getAssignFn func(ctx context.Context, req *authorizer.GetIdentityAssignmentRequest) (*authorizer.GetIdentityAssignmentResponse, error)
 }
 
 func (m *mockAuthorizerClient) AssignIdentity(ctx context.Context, in *authorizer.AssignIdentityRequest, opts ...grpc.CallOption) (*authorizer.AssignIdentityResponse, error) {
@@ -106,12 +106,6 @@ func testAppAccessSchema(t *testing.T) resource.SchemaResponse {
 		t.Fatalf("Schema() returned errors: %v", resp.Diagnostics.Errors())
 	}
 	return *resp
-}
-
-func emptyState(t *testing.T) tfsdk.State {
-	t.Helper()
-	s := testAppAccessSchema(t)
-	return tfsdk.State{Schema: s.Schema}
 }
 
 func TestAppAccessResource_Create_Success(t *testing.T) {

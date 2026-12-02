@@ -11,7 +11,6 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/provider"
 	"github.com/hashicorp/terraform-plugin-framework/providerserver"
 	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
-	"github.com/hashicorp/terraform-plugin-testing/echoprovider"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 )
 
@@ -20,15 +19,6 @@ import (
 // server that the CLI can connect to and interact with.
 var testAccProtoV6ProviderFactories = map[string]func() (tfprotov6.ProviderServer, error){
 	"unionai": providerserver.NewProtocol6WithError(New("test")()),
-}
-
-// testAccProtoV6ProviderFactoriesWithEcho includes the echo provider alongside the scaffolding provider.
-// It allows for testing assertions on data returned by an ephemeral resource during Open.
-// The echoprovider is used to arrange tests by echoing ephemeral data into the Terraform state.
-// This lets the data be referenced in test assertions with state checks.
-var testAccProtoV6ProviderFactoriesWithEcho = map[string]func() (tfprotov6.ProviderServer, error){
-	"unionai": providerserver.NewProtocol6WithError(New("test")()),
-	"echo":    echoprovider.NewProviderServer(),
 }
 
 func testAccPreCheck(t *testing.T) {
@@ -96,16 +86,12 @@ func TestUnionaiProvider_Schema(t *testing.T) {
 	}
 }
 
-// TestUnionaiProvider_Resources tests that all expected resources are registered
+// TestUnionaiProvider_Resources tests that every registered resource can be constructed.
+// The set of registered names is pinned in provider_contract_test.go.
 func TestUnionaiProvider_Resources(t *testing.T) {
 	p := New("test")()
 
 	resources := p.Resources(context.Background())
-
-	expectedResourceCount := 12
-	if len(resources) != expectedResourceCount {
-		t.Errorf("Expected %d resources, got %d", expectedResourceCount, len(resources))
-	}
 
 	// Test that each resource function returns a non-nil resource
 	for i, resourceFunc := range resources {
@@ -121,16 +107,12 @@ func TestUnionaiProvider_Resources(t *testing.T) {
 	}
 }
 
-// TestUnionaiProvider_DataSources tests that all expected data sources are registered
+// TestUnionaiProvider_DataSources tests that every registered data source can be constructed.
+// The set of registered names is pinned in provider_contract_test.go.
 func TestUnionaiProvider_DataSources(t *testing.T) {
 	p := New("test")()
 
 	dataSources := p.DataSources(context.Background())
-
-	expectedDataSourceCount := 13
-	if len(dataSources) != expectedDataSourceCount {
-		t.Errorf("Expected %d data sources, got %d", expectedDataSourceCount, len(dataSources))
-	}
 
 	// Test that each data source function returns a non-nil data source
 	for i, dataSourceFunc := range dataSources {

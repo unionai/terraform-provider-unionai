@@ -65,6 +65,7 @@ func (p *UnionaiProvider) Schema(ctx context.Context, req provider.SchemaRequest
 			"api_key": schema.StringAttribute{
 				MarkdownDescription: "Unionai API key",
 				Optional:            true, // they can be specified by UNIONAI_API_KEY
+				Sensitive:           true,
 			},
 			"org": schema.StringAttribute{
 				MarkdownDescription: "Union.ai organization name. If set, this takes precedence over the organization encoded in the API key or inferred from the API key host. Use this when the control plane's organization name differs from the URL it is served from.",

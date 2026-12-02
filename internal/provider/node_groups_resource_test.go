@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"os/exec"
 	"regexp"
 	"sync"
 	"testing"
@@ -143,9 +142,7 @@ func (p *nodeGroupsTestProvider) DataSources(ctx context.Context) []func() datas
 // the provider's allowed_orgs.
 func newNodeGroupsTestServer(t *testing.T, allowedOrgs ...string) (*fakeManagedClusterServer, map[string]func() (tfprotov6.ProviderServer, error)) {
 	t.Helper()
-	if _, err := exec.LookPath("terraform"); err != nil {
-		t.Skip("terraform CLI not found in PATH")
-	}
+	requireTerraform(t)
 
 	fake := &fakeManagedClusterServer{clusters: map[string]*fakeCluster{
 		"acme/prod":  {},
