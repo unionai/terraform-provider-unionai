@@ -509,9 +509,12 @@ func TestSettingsOverrideResource_ImportState(t *testing.T) {
 		t.Errorf("unexpected imported keys: org=%s domain=%s project=%s", state.Org, state.Domain, state.Project)
 	}
 
-	resp = &resource.ImportStateResponse{State: settingsOverrideState(t, settingsOverrideValues{})}
-	r.ImportState(context.Background(), resource.ImportStateRequest{ID: "a/b/c/d"}, resp)
-	if !resp.Diagnostics.HasError() {
-		t.Error("expected an error for an import ID with too many parts")
+	// Too many parts, or an empty part that would resolve to a broader scope than intended.
+	for _, id := range []string{"a/b/c/d", "", "/", "acme/", "acme/development/", "acme//research", "/development/research"} {
+		resp = &resource.ImportStateResponse{State: settingsOverrideState(t, settingsOverrideValues{})}
+		r.ImportState(context.Background(), resource.ImportStateRequest{ID: id}, resp)
+		if !resp.Diagnostics.HasError() {
+			t.Errorf("expected an error for import ID %q", id)
+		}
 	}
 }

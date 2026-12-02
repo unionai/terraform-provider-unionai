@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 )
 
@@ -43,6 +44,11 @@ func TestAccSettingsOverrideResource(t *testing.T) {
   run_base_dir    = "s3://tf-acc-settings/meta"
   service_account = "tf-acc-runner-2"
 `),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction("unionai_settings_override.test", plancheck.ResourceActionUpdate),
+					},
+				},
 				Check: resource.ComposeTestCheckFunc(
 					resource.TestCheckResourceAttr("unionai_settings_override.test", "run_base_dir", "s3://tf-acc-settings/meta"),
 					resource.TestCheckNoResourceAttr("unionai_settings_override.test", "raw_data_path"),

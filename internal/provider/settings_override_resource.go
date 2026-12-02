@@ -3,14 +3,17 @@ package provider
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
+	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -69,6 +72,7 @@ func scopeKeyAttr(desc string) schema.StringAttribute {
 		Optional:            true,
 		MarkdownDescription: desc,
 		PlanModifiers:       []planmodifier.String{stringplanmodifier.RequiresReplace()},
+		Validators:          []validator.String{stringvalidator.LengthAtLeast(1)},
 	}
 }
 
@@ -82,18 +86,24 @@ func (r *SettingsOverrideResource) Schema(ctx context.Context, req resource.Sche
 			"id": schema.StringAttribute{
 				Computed:            true,
 				MarkdownDescription: "Identifier: <org>[/<domain>[/<project>]].",
+				PlanModifiers:       []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
 			},
 			"org": schema.StringAttribute{
 				Optional:            true,
 				Computed:            true,
 				MarkdownDescription: "Organization. Defaults to the provider's organization, and must match the organization the provider is authenticated to.",
-				PlanModifiers:       []planmodifier.String{stringplanmodifier.RequiresReplace()},
+				// UseStateForUnknown has to come first. When org is left to default, any change
+				// to the resource makes the planned org unknown; RequiresReplace would then see
+				// it differ from the state and replace the resource instead of updating it.
+				PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown(), stringplanmodifier.RequiresReplace()},
+				Validators:    []validator.String{stringvalidator.LengthAtLeast(1)},
 			},
 			"domain":  scopeKeyAttr("Domain, e.g. development. Omit for org scope."),
 			"project": scopeKeyAttr("Project name. Requires `domain`. Omit for org or domain scope."),
 			"scope": schema.StringAttribute{
 				Computed:            true,
 				MarkdownDescription: "Resolved scope level: ORG, DOMAIN or PROJECT.",
+				PlanModifiers:       []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
 			},
 			"run_base_dir": schema.StringAttribute{
 				Optional:            true,
@@ -438,7 +448,9 @@ func (r *SettingsOverrideResource) Delete(ctx context.Context, req resource.Dele
 // from them rather than from the opaque id.
 func (r *SettingsOverrideResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
 	parts := strings.Split(req.ID, "/")
-	if len(parts) > 3 || parts[0] == "" {
+	// An empty part would resolve to a broader scope than the ID names: "acme/" would import
+	// the organization scope, and a later destroy would clear it.
+	if len(parts) > 3 || slices.Contains(parts, "") {
 		resp.Diagnostics.AddError(
 			"Invalid import ID",
 			fmt.Sprintf("Expected \"<org>[/<domain>[/<project>]]\", got %q.", req.ID),
