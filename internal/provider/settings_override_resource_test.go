@@ -30,6 +30,10 @@ type fakeSettingsService struct {
 	// beforeUpdate runs once ahead of the next UpdateSettings, to simulate
 	// another writer changing the scope between the read and the write.
 	beforeUpdate func()
+	// conflictCode is the status UpdateSettings returns for a stale version.
+	// Union's control plane uses Aborted, the default here; open-source Flyte
+	// uses FailedPrecondition.
+	conflictCode codes.Code
 }
 
 func newFakeSettingsService(org string) *fakeSettingsService {
@@ -97,7 +101,11 @@ func (f *fakeSettingsService) UpdateSettings(ctx context.Context, in *settings.U
 		return nil, status.Error(codes.NotFound, "settings not found")
 	}
 	if rec.GetVersion() != in.GetVersion() {
-		return nil, status.Error(codes.Aborted, "version conflict")
+		code := f.conflictCode
+		if code == codes.OK {
+			code = codes.Aborted
+		}
+		return nil, status.Error(code, "version conflict")
 	}
 	rec.Settings = proto.Clone(in.GetSettings()).(*settings.Settings)
 	rec.Version++
@@ -278,7 +286,17 @@ func TestSettingsOverrideResource_UpdateClearsRemovedAttribute(t *testing.T) {
 }
 
 func TestSettingsOverrideResource_UpdateRetriesVersionConflict(t *testing.T) {
+	for name, code := range map[string]codes.Code{
+		"union control plane": codes.Aborted,
+		"open-source flyte":   codes.FailedPrecondition,
+	} {
+		t.Run(name, func(t *testing.T) { testUpdateRetriesVersionConflict(t, code) })
+	}
+}
+
+func testUpdateRetriesVersionConflict(t *testing.T, conflictCode codes.Code) {
 	svc := newFakeSettingsService("acme")
+	svc.conflictCode = conflictCode
 	svc.seed("", "", &settings.Settings{})
 	// Another client writes labels between this resource's read and its write.
 	svc.beforeUpdate = func() {
@@ -394,6 +412,30 @@ func TestSettingsOverrideResource_DeleteWithNothingToClear(t *testing.T) {
 	if svc.creates != 0 || svc.updates != 0 {
 		t.Errorf("expected no writes, got creates=%d updates=%d", svc.creates, svc.updates)
 	}
+}
+
+// An explicit UNSET stops inheritance just as a value does, so destroy has to
+// clear it even though Read reports the attribute as null.
+func TestSettingsOverrideResource_DeleteClearsUnset(t *testing.T) {
+	svc := newFakeSettingsService("acme")
+	stored := unmanagedSettings()
+	stored.Run.DefaultQueue = &settings.StringSetting{State: settings.SettingState_SETTING_STATE_UNSET}
+	svc.seed("", "", stored)
+	r := newSettingsOverrideResource(svc)
+
+	resp := &resource.DeleteResponse{}
+	r.Delete(context.Background(), resource.DeleteRequest{
+		State: settingsOverrideState(t, settingsOverrideValues{org: "acme"}),
+	}, resp)
+	if resp.Diagnostics.HasError() {
+		t.Fatalf("Delete() errors: %v", resp.Diagnostics.Errors())
+	}
+
+	got := svc.stored("", "")
+	if overridden(got.GetRun().GetDefaultQueue()) {
+		t.Errorf("default_queue is still overridden after destroy: %v", got.GetRun().GetDefaultQueue())
+	}
+	assertUnmanagedIntact(t, got)
 }
 
 func TestSettingsOverrideResource_OrgNotAllowed(t *testing.T) {

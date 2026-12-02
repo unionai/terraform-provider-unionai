@@ -288,11 +288,40 @@ func (r *SettingsOverrideResource) write(ctx context.Context, key *settings.Sett
 		} else {
 			_, err = r.conn.UpdateSettings(ctx, &settings.UpdateSettingsRequest{Key: key, Settings: payload, Version: version})
 		}
-		if c := status.Code(err); c != codes.Aborted && c != codes.AlreadyExists {
+		if !isWriteConflict(err) {
 			return err
 		}
 	}
 	return err
+}
+
+// isWriteConflict reports whether err means another writer got in between the
+// read and the write. Union's control plane answers a stale version with
+// Aborted and open-source Flyte answers it with FailedPrecondition; both answer
+// a create that lost the race with AlreadyExists. Union also uses
+// FailedPrecondition for a default queue that is not active, which is retried
+// needlessly and then returned as the error it is.
+func isWriteConflict(err error) bool {
+	switch status.Code(err) {
+	case codes.Aborted, codes.FailedPrecondition, codes.AlreadyExists:
+		return true
+	}
+	return false
+}
+
+// overridden reports whether a setting is stored at this scope. Both a value
+// and an explicit UNSET count: UNSET stops the setting inheriting from the
+// parent scope just as a value does.
+func overridden(s *settings.StringSetting) bool {
+	return s != nil && s.GetState() != settings.SettingState_SETTING_STATE_INHERIT
+}
+
+// anyManagedOverridden reports whether any managed attribute is stored at this scope.
+func anyManagedOverridden(stored *settings.Settings) bool {
+	return overridden(stored.GetRun().GetDefaultQueue()) ||
+		overridden(stored.GetRun().GetRunBaseDir()) ||
+		overridden(stored.GetStorage().GetRawDataPath()) ||
+		overridden(stored.GetSecurity().GetServiceAccount())
 }
 
 func (r *SettingsOverrideResource) upsert(ctx context.Context, key *settings.SettingsKey, data *SettingsOverrideResourceModel) error {
@@ -394,10 +423,7 @@ func (r *SettingsOverrideResource) Delete(ctx context.Context, req resource.Dele
 		return
 	}
 	err := r.write(ctx, key, func(version uint64, stored *settings.Settings) *settings.Settings {
-		var current SettingsOverrideResourceModel
-		readManaged(stored, &current)
-		if version == 0 || (current.DefaultQueue.IsNull() && current.RunBaseDir.IsNull() &&
-			current.RawDataPath.IsNull() && current.ServiceAccount.IsNull()) {
+		if version == 0 || !anyManagedOverridden(stored) {
 			return nil
 		}
 		return applyManaged(stored, &SettingsOverrideResourceModel{})
