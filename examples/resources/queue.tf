@@ -8,6 +8,20 @@ resource "unionai_queue" "example" {
 
   priority = "medium"
   fairness = "round_robin"
+
+  max_resources = {
+    cpu               = "16"
+    memory            = "64Gi"
+    ephemeral_storage = "1Ti"
+  }
+
+  max_accelerators = [
+    {
+      device = "nvidia-tesla-a100"
+      count  = 4
+    }
+  ]
+  scheduling = "strict_fifo"
 }
 
 output "queue_batch" {

@@ -4,11 +4,14 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64default"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/listplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/mapplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
@@ -46,6 +49,9 @@ type QueueResourceModel struct {
 	Depth             types.Int64  `tfsdk:"depth"`
 	Priority          types.String `tfsdk:"priority"`
 	Fairness          types.String `tfsdk:"fairness"`
+	Scheduling        types.String `tfsdk:"scheduling"`
+	MaxResources      types.Map    `tfsdk:"max_resources"`
+	MaxAccelerators   types.List   `tfsdk:"max_accelerators"`
 	Drain             types.Bool   `tfsdk:"drain"`
 	State             types.String `tfsdk:"state"`
 	ClusterManaged    types.Bool   `tfsdk:"cluster_managed"`
@@ -119,6 +125,51 @@ func (r *QueueResource) Schema(ctx context.Context, req resource.SchemaRequest, 
 				Computed:            true,
 				Default:             stringdefault.StaticString("round_robin"),
 				MarkdownDescription: "Cross-project scheduling policy within this queue: `round_robin` or `shuffle_interleave`. The unit of fairness is per-project.",
+			},
+			"scheduling": schema.StringAttribute{
+				Optional:            true,
+				Computed:            true,
+				Default:             stringdefault.StaticString("default"),
+				MarkdownDescription: "Scheduling policy used when an action does not fit the queue's remaining resource caps: `default`, `strict_fifo`, or `greedy_capacity`. `default` keeps the configured fairness order and skips actions that do not fit; `strict_fifo` holds the queue behind the first action that does not fit; `greedy_capacity` skips non-fitting actions and continues dispatching later actions.",
+			},
+			"max_resources": schema.MapAttribute{
+				Optional:    true,
+				Computed:    true,
+				ElementType: types.StringType,
+				PlanModifiers: []planmodifier.Map{
+					mapplanmodifier.UseStateForUnknown(),
+				},
+				MarkdownDescription: "Per-resource caps on the total requests of this queue's in-flight actions. Supported keys are `cpu`, `memory`, and `ephemeral_storage`; values use Kubernetes quantity syntax such as `64`, `1500m`, or `512Gi`. If this attribute is omitted, existing caps are preserved; on creation, no caps are set. Set it to `{}` to clear all caps. When providing a map, omitted keys are unlimited. GPUs are not accepted here.",
+			},
+			"max_accelerators": schema.ListNestedAttribute{
+				Optional: true,
+				Computed: true,
+				PlanModifiers: []planmodifier.List{
+					listplanmodifier.UseStateForUnknown(),
+				},
+				MarkdownDescription: "Per-accelerator caps for GPUs and other accelerator devices. Each entry selects a device class and optionally a device model and partition size. If omitted, existing caps are preserved; on creation, no caps are set. Set it to `[]` to clear all accelerator caps.",
+				NestedObject: schema.NestedAttributeObject{
+					Attributes: map[string]schema.Attribute{
+						"device_class": schema.StringAttribute{
+							Optional:            true,
+							Computed:            true,
+							Default:             stringdefault.StaticString("NVIDIA_GPU"),
+							MarkdownDescription: "Accelerator class: `NVIDIA_GPU`, `GOOGLE_TPU`, `AMAZON_NEURON`, `AMD_GPU`, or `HABANA_GAUDI`. Defaults to `NVIDIA_GPU`.",
+						},
+						"device": schema.StringAttribute{
+							Optional:            true,
+							MarkdownDescription: "Device model, for example `nvidia-tesla-a100`. If omitted, the cap applies to all NVIDIA devices in the selected class; only `NVIDIA_GPU` supports a class-wide cap.",
+						},
+						"partition_size": schema.StringAttribute{
+							Optional:            true,
+							MarkdownDescription: "Partition size for a partitioned device, for example `1g.5gb`. Omit for a whole, unpartitioned device.",
+						},
+						"count": schema.Int64Attribute{
+							Required:            true,
+							MarkdownDescription: "Maximum number of devices, or partitions when `partition_size` is set. Must be positive.",
+						},
+					},
+				},
 			},
 			"drain": schema.BoolAttribute{
 				Optional:            true,
@@ -329,6 +380,36 @@ func (r *QueueResource) Update(ctx context.Context, req resource.UpdateRequest, 
 	}
 
 	data.Id = data.Name
+
+	// Optional+computed caps can remain unknown on the first plan after import or
+	// when applying with -refresh=false. Because UpdateQueue replaces the whole
+	// spec, fetch the current values in that case so unrelated changes do not
+	// erase caps configured outside Terraform. A known empty map/list still means
+	// the user explicitly requested clearing the corresponding caps.
+	if data.MaxResources.IsNull() || data.MaxResources.IsUnknown() || data.MaxAccelerators.IsNull() || data.MaxAccelerators.IsUnknown() {
+		got, err := r.conn.GetQueue(ctx, &queue.GetQueueRequest{Id: r.queueId(data.Name.ValueString())})
+		if err != nil {
+			if status.Code(err) == codes.NotFound {
+				resp.Diagnostics.AddError("Queue not found", fmt.Sprintf("Queue %q no longer exists in organization %q. Run `terraform refresh` and apply again.", data.Name.ValueString(), r.org))
+				return
+			}
+			resp.Diagnostics.AddError("Client Error", fmt.Sprintf("Unable to read queue before update, got error: %s", err))
+			return
+		}
+		if data.MaxResources.IsNull() || data.MaxResources.IsUnknown() {
+			var resourceDiags diag.Diagnostics
+			data.MaxResources, resourceDiags = queueMaxResourcesToTerraform(ctx, got.GetQueue().GetSpec().GetMaxResources())
+			resp.Diagnostics.Append(resourceDiags...)
+		}
+		if data.MaxAccelerators.IsNull() || data.MaxAccelerators.IsUnknown() {
+			var acceleratorDiags diag.Diagnostics
+			data.MaxAccelerators, acceleratorDiags = queueAcceleratorsToTerraform(ctx, got.GetQueue().GetSpec().GetMaxAccelerators())
+			resp.Diagnostics.Append(acceleratorDiags...)
+		}
+		if resp.Diagnostics.HasError() {
+			return
+		}
+	}
 
 	// UpdateQueue fully replaces the spec rather than merging set fields, so always send
 	// every field from the plan — including cluster_pool_name, which the server requires.
