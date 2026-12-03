@@ -95,10 +95,11 @@ func (d *NodeGroupsDataSource) Schema(ctx context.Context, req datasource.Schema
 							MarkdownDescription: "Accelerators on each node.",
 							NestedObject: schema.NestedAttributeObject{
 								Attributes: map[string]schema.Attribute{
-									"device":         computedString("Device name."),
-									"manufacturer":   computedString("Manufacturer."),
-									"count":          computedInt("Devices per node."),
-									"partition_size": computedString("Multi-instance partition size."),
+									"device":             computedString("Device name."),
+									"manufacturer":       computedString("Manufacturer."),
+									"count":              computedInt("Devices per node."),
+									"partition_size":     computedString("Multi-instance partition size."),
+									"partition_strategy": computedString(partitionStrategyDescription + " Null when unspecified."),
 								},
 							},
 						},

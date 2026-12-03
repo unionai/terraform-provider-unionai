@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"regexp"
+	"strings"
 	"sync"
 	"testing"
 
@@ -62,7 +63,15 @@ func (s *fakeManagedClusterServer) GetNodeGroups(ctx context.Context, req *clust
 	if err != nil {
 		return nil, err
 	}
-	return &cluster.GetNodeGroupsResponse{NodeGroups: cloneNodeGroups(managed.groups), Generation: managed.generation}, nil
+	groups := cloneNodeGroups(managed.groups)
+	for _, group := range groups {
+		for _, accelerator := range group.GetAccelerators() {
+			if accelerator.PartitionStrategy == nil {
+				accelerator.PartitionStrategy = cluster.PartitionStrategy_PARTITION_STRATEGY_UNKNOWN.Enum()
+			}
+		}
+	}
+	return &cluster.GetNodeGroupsResponse{NodeGroups: groups, Generation: managed.generation}, nil
 }
 
 func (s *fakeManagedClusterServer) SetNodeGroups(ctx context.Context, req *cluster.SetNodeGroupsRequest) (*cluster.SetNodeGroupsResponse, error) {
@@ -515,6 +524,45 @@ resource "unionai_node_groups" "test" {
 	})
 }
 
+func TestNodeGroupsResource_PartitionStrategy(t *testing.T) {
+	fake, factories := newNodeGroupsTestServer(t)
+	var steps []resource.TestStep
+	for _, testCase := range []struct {
+		name  string
+		value *cluster.PartitionStrategy
+	}{
+		{"none", cluster.PartitionStrategy_PARTITION_STRATEGY_NONE.Enum()},
+		{"single", cluster.PartitionStrategy_PARTITION_STRATEGY_SINGLE.Enum()},
+		{"mixed", cluster.PartitionStrategy_PARTITION_STRATEGY_MIXED.Enum()},
+		{},
+	} {
+		group := nodeGroupGPU(4)
+		check := resource.TestCheckNoResourceAttr("data.unionai_node_groups.test", "node_group.0.accelerator.0.partition_strategy")
+		if testCase.value != nil {
+			group = strings.Replace(group, "count        = 8", fmt.Sprintf("count = 8\n      partition_strategy = %q", testCase.name), 1)
+			check = resource.TestCheckResourceAttr("data.unionai_node_groups.test", "node_group.0.accelerator.0.partition_strategy", testCase.name)
+		}
+		steps = append(steps, resource.TestStep{
+			Config: nodeGroupsConfig("prod", group) + `
+data "unionai_node_groups" "test" {
+  cluster = "prod"
+  depends_on = [unionai_node_groups.test]
+}
+`,
+			Check: resource.ComposeTestCheckFunc(check, func(_ *terraform.State) error {
+				actual := fake.groups("acme/prod")[0].GetAccelerators()[0]
+				want := &cluster.NodeGroupAccelerator{PartitionStrategy: testCase.value}
+				if (actual.PartitionStrategy == nil) != (want.PartitionStrategy == nil) ||
+					actual.GetPartitionStrategy() != want.GetPartitionStrategy() {
+					return fmt.Errorf("accelerator partition strategy sent to API: got %v, want %v", actual, want)
+				}
+				return nil
+			}),
+		})
+	}
+	resource.UnitTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: steps})
+}
+
 func TestNodeGroupsResource_ValidatesAtPlan(t *testing.T) {
 	_, factories := newNodeGroupsTestServer(t)
 
@@ -532,17 +580,18 @@ func TestNodeGroupsResource_ValidatesAtPlan(t *testing.T) {
 		groups []string
 		err    string
 	}{
-		"bad name":          {[]string{group(`name = "1-bad"`)}, `Invalid node group name`},
-		"duplicate name":    {[]string{group(`name = "a"`), group(`name = "a"` + "\n    max_nodes = 3")}, `Duplicate node group name`},
-		"weight":            {[]string{group("name = \"a\"\n    weight = 0")}, `weight must be between 1 and 100`},
-		"capacity type":     {[]string{group("name = \"a\"\n    capacity_types = [\"PREEMPTIBLE\"]")}, `capacity_types entries must be one of`},
-		"architecture":      {[]string{group("name = \"a\"\n    architecture = \"x86\"")}, `architecture must be one of`},
-		"bounds":            {[]string{group("name = \"a\"\n    min_nodes = 5\n    max_nodes = 2")}, `min_nodes \(5\) is greater than max_nodes`},
-		"disk size":         {[]string{"\n  node_group {\n    name = \"a\"\n    node_disk_size_gbs = 0\n    node_instance_types = [\"m\"]\n  }\n"}, `node_disk_size_gbs must be between 1`},
-		"no instance types": {[]string{"\n  node_group {\n    name = \"a\"\n    node_disk_size_gbs = 1\n    node_instance_types = []\n  }\n"}, `at least one instance type`},
-		"taint effect":      {[]string{group("name = \"a\"\n    taint {\n      key = \"k\"\n      effect = \"NO_SCHEDULE\"\n    }")}, `taint effect must be one of`},
-		"resource name":     {[]string{group("name = \"a\"\n    allocatable_resources = { CPU = \"1\" }")}, `allocatable_resources keys must be one of`},
-		"accelerator count": {[]string{group("name = \"a\"\n    accelerator {\n      device = \"T4\"\n      manufacturer = \"NVIDIA\"\n      count = 0\n    }")}, `accelerator count must be greater than 0`},
+		"bad name":           {[]string{group(`name = "1-bad"`)}, `Invalid node group name`},
+		"duplicate name":     {[]string{group(`name = "a"`), group(`name = "a"` + "\n    max_nodes = 3")}, `Duplicate node group name`},
+		"weight":             {[]string{group("name = \"a\"\n    weight = 0")}, `weight must be between 1 and 100`},
+		"capacity type":      {[]string{group("name = \"a\"\n    capacity_types = [\"PREEMPTIBLE\"]")}, `capacity_types entries must be one of`},
+		"architecture":       {[]string{group("name = \"a\"\n    architecture = \"x86\"")}, `architecture must be one of`},
+		"bounds":             {[]string{group("name = \"a\"\n    min_nodes = 5\n    max_nodes = 2")}, `min_nodes \(5\) is greater than max_nodes`},
+		"disk size":          {[]string{"\n  node_group {\n    name = \"a\"\n    node_disk_size_gbs = 0\n    node_instance_types = [\"m\"]\n  }\n"}, `node_disk_size_gbs must be between 1`},
+		"no instance types":  {[]string{"\n  node_group {\n    name = \"a\"\n    node_disk_size_gbs = 1\n    node_instance_types = []\n  }\n"}, `at least one instance type`},
+		"taint effect":       {[]string{group("name = \"a\"\n    taint {\n      key = \"k\"\n      effect = \"NO_SCHEDULE\"\n    }")}, `taint effect must be one of`},
+		"resource name":      {[]string{group("name = \"a\"\n    allocatable_resources = { CPU = \"1\" }")}, `allocatable_resources keys must be one of`},
+		"partition strategy": {[]string{strings.Replace(nodeGroupGPU(4), "count        = 8", "count = 8\n      partition_strategy = \"MIXED\"", 1)}, `partition_strategy must be one of`},
+		"accelerator count":  {[]string{group("name = \"a\"\n    accelerator {\n      device = \"T4\"\n      manufacturer = \"NVIDIA\"\n      count = 0\n    }")}, `accelerator count must be greater than 0`},
 	}
 
 	for name, tc := range cases {

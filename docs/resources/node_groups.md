@@ -52,9 +52,10 @@ resource "unionai_node_groups" "prod" {
     }
 
     accelerator {
-      device       = "A100"
-      manufacturer = "NVIDIA"
-      count        = 8
+      device             = "A100"
+      manufacturer       = "NVIDIA"
+      count              = 8
+      partition_strategy = "none"
     }
   }
 }
@@ -276,7 +277,8 @@ Required:
 
 Optional:
 
-- `partition_size` (String) Multi-instance partition size, e.g. `1g.5gb`. Unset means the device is not partitioned.
+- `partition_size` (String) Multi-instance partition size, e.g. `1g.5gb`. Leave unset for whole devices.
+- `partition_strategy` (String) How accelerator partitions are advertised. `none` advertises whole devices, `single` advertises one partition profile per node under the vendor resource name, and `mixed` advertises each profile under its own resource name. Omit to leave the strategy unspecified.
 
 ## Import
 

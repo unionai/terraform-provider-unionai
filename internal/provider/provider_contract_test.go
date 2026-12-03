@@ -12,6 +12,7 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-framework/providerserver"
 	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
+	"github.com/hashicorp/terraform-plugin-go/tftypes"
 )
 
 // These tests check the contract the provider presents to Terraform and to the Registry, as
@@ -98,6 +99,36 @@ func TestProviderContract_RegisteredTypes(t *testing.T) {
 	}
 	if got := slices.Sorted(maps.Keys(resp.DataSourceSchemas)); !slices.Equal(got, expectedDataSources) {
 		t.Errorf("registered data sources changed\n got: %v\nwant: %v", got, expectedDataSources)
+	}
+}
+
+func TestProviderContract_NodeGroupPartitionStrategy(t *testing.T) {
+	response := providerSchema(t)
+	for _, testCase := range []struct {
+		name     string
+		schema   *tfprotov6.Schema
+		optional bool
+		computed bool
+	}{
+		{"resource", response.ResourceSchemas["unionai_node_groups"], true, false},
+		{"data source", response.DataSourceSchemas["unionai_node_groups"], false, true},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			found := false
+			walkAttributes(testCase.schema.Block, "", func(path string, attribute *tfprotov6.SchemaAttribute) {
+				if path != "node_group.accelerator.partition_strategy" {
+					return
+				}
+				found = true
+				if !tftypes.String.Equal(attribute.Type) || attribute.Required ||
+					attribute.Optional != testCase.optional || attribute.Computed != testCase.computed {
+					t.Errorf("unexpected partition_strategy schema: %+v", attribute)
+				}
+			})
+			if !found {
+				t.Error("node_group.accelerator.partition_strategy is missing")
+			}
+		})
 	}
 }
 
