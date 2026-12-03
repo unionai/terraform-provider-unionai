@@ -618,11 +618,12 @@ func TestNodeGroupToModelRejectsUnknownEnums(t *testing.T) {
 		Taints:        []*cluster.Taint{{Key: "k", Effect: cluster.TaintEffect(99)}},
 		Architecture:  cluster.NodeArchitecture(99),
 		CapacityTypes: []cluster.CapacityType{cluster.CapacityType(99)},
+		Accelerators:  []*cluster.NodeGroupAccelerator{{PartitionStrategy: cluster.PartitionStrategy(99).Enum()}},
 	})
-	if got := len(diags.Errors()); got != 3 {
-		t.Fatalf("got %d errors, want 3: %v", got, diags)
+	if got := len(diags.Errors()); got != 4 {
+		t.Fatalf("got %d errors, want 4: %v", got, diags)
 	}
-	for _, wanted := range []string{"taint effect", "architecture", "capacity type"} {
+	for _, wanted := range []string{"taint effect", "architecture", "capacity type", "accelerator partition strategy"} {
 		found := false
 		for _, err := range diags.Errors() {
 			if regexp.MustCompile(wanted).MatchString(err.Summary()) {
@@ -655,7 +656,13 @@ func TestNodeGroupConversionRoundTrip(t *testing.T) {
 			{Key: "dedicated", Effect: cluster.TaintEffect_PREFER_NO_SCHEDULE},
 		},
 		Accelerators: []*cluster.NodeGroupAccelerator{
-			{Device: "A100", Manufacturer: "NVIDIA", Count: 8, PartitionSize: "1g.5gb"},
+			{
+				Device:            "A100",
+				Manufacturer:      "NVIDIA",
+				Count:             8,
+				PartitionSize:     "1g.5gb",
+				PartitionStrategy: cluster.PartitionStrategy_PARTITION_STRATEGY_SINGLE.Enum(),
+			},
 		},
 		Architecture:  cluster.NodeArchitecture_NODE_ARCHITECTURE_ARM64,
 		CapacityTypes: []cluster.CapacityType{cluster.CapacityType_CAPACITY_TYPE_SPOT, cluster.CapacityType_CAPACITY_TYPE_RESERVED},

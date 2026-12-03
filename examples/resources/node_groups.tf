@@ -26,10 +26,9 @@ resource "unionai_node_groups" "prod" {
     }
 
     accelerator {
-      device             = "A100"
-      manufacturer       = "NVIDIA"
-      count              = 8
-      partition_strategy = "none"
+      device       = "A100"
+      manufacturer = "NVIDIA"
+      count        = 8
     }
   }
 }
