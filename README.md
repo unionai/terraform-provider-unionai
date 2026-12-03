@@ -70,6 +70,7 @@ operations on resources in the allowed organizations.
 - `unionai_user_access` - Assign policies to users
 - `unionai_application_access` - Assign policies to applications
 - `unionai_queue` - Manage queues (concurrency, priority, fairness, cluster routing)
+- `unionai_settings_override` - Manage run defaults (default queue, storage locations, service account) at org, domain or project scope
 - `unionai_node_groups` - Manage the node groups declared on a customer-managed cluster
 
 ## Available Data Sources
