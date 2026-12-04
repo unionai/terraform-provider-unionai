@@ -186,9 +186,13 @@ func (r *NodeGroupsResource) Schema(ctx context.Context, req resource.SchemaRequ
 										Required:            true,
 										MarkdownDescription: "Number of these devices on one node. Greater than `0`.",
 									},
+									"partition_strategy": schema.StringAttribute{
+										Optional:            true,
+										MarkdownDescription: partitionStrategyDescription + " Omitting this attribute clears any existing strategy on apply. Use it only with a control plane that supports this field. Older control planes discard the value, so Terraform plans the same change after every refresh.",
+									},
 									"partition_size": schema.StringAttribute{
 										Optional:            true,
-										MarkdownDescription: "Multi-instance partition size, e.g. `1g.5gb`. Empty means the device is not partitioned.",
+										MarkdownDescription: "Multi-instance partition size, e.g. `1g.5gb`. Leave unset for whole devices.",
 									},
 								},
 							},

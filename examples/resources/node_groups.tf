@@ -29,6 +29,9 @@ resource "unionai_node_groups" "prod" {
       device       = "A100"
       manufacturer = "NVIDIA"
       count        = 8
+
+      # Set this only if the control plane supports it and the devices use mixed resource naming.
+      # partition_strategy = "PARTITION_STRATEGY_MIXED"
     }
   }
 }

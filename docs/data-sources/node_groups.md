@@ -19,6 +19,14 @@ data "unionai_node_groups" "prod" {
 output "prod_gpu_groups" {
   value = [for group in data.unionai_node_groups.prod.node_group : group.name if length(group.accelerator) > 0]
 }
+
+output "prod_accelerator_partition_strategies" {
+  value = {
+    for group in data.unionai_node_groups.prod.node_group : group.name => [
+      for accelerator in group.accelerator : accelerator.partition_strategy
+    ]
+  }
+}
 ```
 
 ## Schema
@@ -35,4 +43,4 @@ output "prod_gpu_groups" {
 
 - `id` (String) Identifier in the form `org/cluster`.
 - `generation` (Number) The cluster's node group change counter. `0` means the node groups have never been written.
-- `node_group` (List of Object) The cluster's node groups, sorted by name. Each has the attributes of the resource's `node_group` block (`name`, `min_nodes`, `max_nodes`, `node_disk_size_gbs`, `node_instance_types`, `spot_instances`, `capacity_types`, `architecture`, `weight`, `max_pods`, `labels`, `limits`, `allocatable_resources`, `taint` and `accelerator`). Unset numbers read as `0`, and unset collections as empty. `architecture` and `weight` are null when unset.
+- `node_group` (List of Object) The cluster's node groups, sorted by name. Each has the attributes of the resource's `node_group` block (`name`, `min_nodes`, `max_nodes`, `node_disk_size_gbs`, `node_instance_types`, `spot_instances`, `capacity_types`, `architecture`, `weight`, `max_pods`, `labels`, `limits`, `allocatable_resources`, `taint` and `accelerator`). Unset numbers read as `0`, and unset collections as empty. `architecture`, `weight`, and `accelerator.partition_strategy` are null when unset. The strategy is also null when the API reports `PARTITION_STRATEGY_UNKNOWN`. The accelerator strategy is `PARTITION_STRATEGY_NONE` for whole devices, `PARTITION_STRATEGY_SINGLE` for one partition profile per node under the vendor resource name, or `PARTITION_STRATEGY_MIXED` for a separate resource name per profile.

@@ -135,6 +135,63 @@ func (NodeArchitecture) EnumDescriptor() ([]byte, []int) {
 	return file_cluster_shared_definition_proto_rawDescGZIP(), []int{1}
 }
 
+// How a device plugin advertises a device's partitions (NVIDIA MIG instances, AMD GPU partitions).
+type PartitionStrategy int32
+
+const (
+	// Not known.
+	PartitionStrategy_PARTITION_STRATEGY_UNKNOWN PartitionStrategy = 0
+	// Partitions are not advertised; only whole devices are.
+	PartitionStrategy_PARTITION_STRATEGY_NONE PartitionStrategy = 1
+	// Every partition is advertised as the vendor's plain device resource, e.g. nvidia.com/gpu. A node carries one profile.
+	PartitionStrategy_PARTITION_STRATEGY_SINGLE PartitionStrategy = 2
+	// Each partition profile is its own resource, e.g. nvidia.com/mig-1g.5gb.
+	PartitionStrategy_PARTITION_STRATEGY_MIXED PartitionStrategy = 3
+)
+
+// Enum value maps for PartitionStrategy.
+var (
+	PartitionStrategy_name = map[int32]string{
+		0: "PARTITION_STRATEGY_UNKNOWN",
+		1: "PARTITION_STRATEGY_NONE",
+		2: "PARTITION_STRATEGY_SINGLE",
+		3: "PARTITION_STRATEGY_MIXED",
+	}
+	PartitionStrategy_value = map[string]int32{
+		"PARTITION_STRATEGY_UNKNOWN": 0,
+		"PARTITION_STRATEGY_NONE":    1,
+		"PARTITION_STRATEGY_SINGLE":  2,
+		"PARTITION_STRATEGY_MIXED":   3,
+	}
+)
+
+func (x PartitionStrategy) Enum() *PartitionStrategy {
+	p := new(PartitionStrategy)
+	*p = x
+	return p
+}
+
+func (x PartitionStrategy) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (PartitionStrategy) Descriptor() protoreflect.EnumDescriptor {
+	return file_cluster_shared_definition_proto_enumTypes[2].Descriptor()
+}
+
+func (PartitionStrategy) Type() protoreflect.EnumType {
+	return &file_cluster_shared_definition_proto_enumTypes[2]
+}
+
+func (x PartitionStrategy) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use PartitionStrategy.Descriptor instead.
+func (PartitionStrategy) EnumDescriptor() ([]byte, []int) {
+	return file_cluster_shared_definition_proto_rawDescGZIP(), []int{2}
+}
+
 // How the capacity behind a node is bought, which decides whether the provider may take the
 // node back.
 type CapacityType int32
@@ -177,11 +234,11 @@ func (x CapacityType) String() string {
 }
 
 func (CapacityType) Descriptor() protoreflect.EnumDescriptor {
-	return file_cluster_shared_definition_proto_enumTypes[2].Descriptor()
+	return file_cluster_shared_definition_proto_enumTypes[3].Descriptor()
 }
 
 func (CapacityType) Type() protoreflect.EnumType {
-	return &file_cluster_shared_definition_proto_enumTypes[2]
+	return &file_cluster_shared_definition_proto_enumTypes[3]
 }
 
 func (x CapacityType) Number() protoreflect.EnumNumber {
@@ -190,7 +247,7 @@ func (x CapacityType) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use CapacityType.Descriptor instead.
 func (CapacityType) EnumDescriptor() ([]byte, []int) {
-	return file_cluster_shared_definition_proto_rawDescGZIP(), []int{2}
+	return file_cluster_shared_definition_proto_rawDescGZIP(), []int{3}
 }
 
 // Cloud provider a cluster runs on. AWS, GCP, Azure and Metal carry
@@ -238,11 +295,11 @@ func (x Cloud) String() string {
 }
 
 func (Cloud) Descriptor() protoreflect.EnumDescriptor {
-	return file_cluster_shared_definition_proto_enumTypes[3].Descriptor()
+	return file_cluster_shared_definition_proto_enumTypes[4].Descriptor()
 }
 
 func (Cloud) Type() protoreflect.EnumType {
-	return &file_cluster_shared_definition_proto_enumTypes[3]
+	return &file_cluster_shared_definition_proto_enumTypes[4]
 }
 
 func (x Cloud) Number() protoreflect.EnumNumber {
@@ -251,7 +308,7 @@ func (x Cloud) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use Cloud.Descriptor instead.
 func (Cloud) EnumDescriptor() ([]byte, []int) {
-	return file_cluster_shared_definition_proto_rawDescGZIP(), []int{3}
+	return file_cluster_shared_definition_proto_rawDescGZIP(), []int{4}
 }
 
 // A Kubernetes node taint.
@@ -796,7 +853,16 @@ var file_cluster_shared_definition_proto_rawDesc = []byte{
 	0x17, 0x4e, 0x4f, 0x44, 0x45, 0x5f, 0x41, 0x52, 0x43, 0x48, 0x49, 0x54, 0x45, 0x43, 0x54, 0x55,
 	0x52, 0x45, 0x5f, 0x41, 0x4d, 0x44, 0x36, 0x34, 0x10, 0x01, 0x12, 0x1b, 0x0a, 0x17, 0x4e, 0x4f,
 	0x44, 0x45, 0x5f, 0x41, 0x52, 0x43, 0x48, 0x49, 0x54, 0x45, 0x43, 0x54, 0x55, 0x52, 0x45, 0x5f,
-	0x41, 0x52, 0x4d, 0x36, 0x34, 0x10, 0x02, 0x2a, 0x7e, 0x0a, 0x0c, 0x43, 0x61, 0x70, 0x61, 0x63,
+	0x41, 0x52, 0x4d, 0x36, 0x34, 0x10, 0x02, 0x2a, 0x8d, 0x01, 0x0a, 0x11, 0x50, 0x61, 0x72, 0x74,
+	0x69, 0x74, 0x69, 0x6f, 0x6e, 0x53, 0x74, 0x72, 0x61, 0x74, 0x65, 0x67, 0x79, 0x12, 0x1e, 0x0a,
+	0x1a, 0x50, 0x41, 0x52, 0x54, 0x49, 0x54, 0x49, 0x4f, 0x4e, 0x5f, 0x53, 0x54, 0x52, 0x41, 0x54,
+	0x45, 0x47, 0x59, 0x5f, 0x55, 0x4e, 0x4b, 0x4e, 0x4f, 0x57, 0x4e, 0x10, 0x00, 0x12, 0x1b, 0x0a,
+	0x17, 0x50, 0x41, 0x52, 0x54, 0x49, 0x54, 0x49, 0x4f, 0x4e, 0x5f, 0x53, 0x54, 0x52, 0x41, 0x54,
+	0x45, 0x47, 0x59, 0x5f, 0x4e, 0x4f, 0x4e, 0x45, 0x10, 0x01, 0x12, 0x1d, 0x0a, 0x19, 0x50, 0x41,
+	0x52, 0x54, 0x49, 0x54, 0x49, 0x4f, 0x4e, 0x5f, 0x53, 0x54, 0x52, 0x41, 0x54, 0x45, 0x47, 0x59,
+	0x5f, 0x53, 0x49, 0x4e, 0x47, 0x4c, 0x45, 0x10, 0x02, 0x12, 0x1c, 0x0a, 0x18, 0x50, 0x41, 0x52,
+	0x54, 0x49, 0x54, 0x49, 0x4f, 0x4e, 0x5f, 0x53, 0x54, 0x52, 0x41, 0x54, 0x45, 0x47, 0x59, 0x5f,
+	0x4d, 0x49, 0x58, 0x45, 0x44, 0x10, 0x03, 0x2a, 0x7e, 0x0a, 0x0c, 0x43, 0x61, 0x70, 0x61, 0x63,
 	0x69, 0x74, 0x79, 0x54, 0x79, 0x70, 0x65, 0x12, 0x1d, 0x0a, 0x19, 0x43, 0x41, 0x50, 0x41, 0x43,
 	0x49, 0x54, 0x59, 0x5f, 0x54, 0x59, 0x50, 0x45, 0x5f, 0x55, 0x4e, 0x53, 0x50, 0x45, 0x43, 0x49,
 	0x46, 0x49, 0x45, 0x44, 0x10, 0x00, 0x12, 0x1b, 0x0a, 0x17, 0x43, 0x41, 0x50, 0x41, 0x43, 0x49,
@@ -838,19 +904,20 @@ func file_cluster_shared_definition_proto_rawDescGZIP() []byte {
 	return file_cluster_shared_definition_proto_rawDescData
 }
 
-var file_cluster_shared_definition_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
+var file_cluster_shared_definition_proto_enumTypes = make([]protoimpl.EnumInfo, 5)
 var file_cluster_shared_definition_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
 var file_cluster_shared_definition_proto_goTypes = []interface{}{
-	(TaintEffect)(0),      // 0: cloudidl.cluster.TaintEffect
-	(NodeArchitecture)(0), // 1: cloudidl.cluster.NodeArchitecture
-	(CapacityType)(0),     // 2: cloudidl.cluster.CapacityType
-	(Cloud)(0),            // 3: cloudidl.cluster.Cloud
-	(*Taint)(nil),         // 4: cloudidl.cluster.Taint
-	(*AWSVendor)(nil),     // 5: cloudidl.cluster.AWSVendor
-	(*GCPVendor)(nil),     // 6: cloudidl.cluster.GCPVendor
-	(*AzureVendor)(nil),   // 7: cloudidl.cluster.AzureVendor
-	(*MetalVendor)(nil),   // 8: cloudidl.cluster.MetalVendor
-	(*OCIVendor)(nil),     // 9: cloudidl.cluster.OCIVendor
+	(TaintEffect)(0),       // 0: cloudidl.cluster.TaintEffect
+	(NodeArchitecture)(0),  // 1: cloudidl.cluster.NodeArchitecture
+	(PartitionStrategy)(0), // 2: cloudidl.cluster.PartitionStrategy
+	(CapacityType)(0),      // 3: cloudidl.cluster.CapacityType
+	(Cloud)(0),             // 4: cloudidl.cluster.Cloud
+	(*Taint)(nil),          // 5: cloudidl.cluster.Taint
+	(*AWSVendor)(nil),      // 6: cloudidl.cluster.AWSVendor
+	(*GCPVendor)(nil),      // 7: cloudidl.cluster.GCPVendor
+	(*AzureVendor)(nil),    // 8: cloudidl.cluster.AzureVendor
+	(*MetalVendor)(nil),    // 9: cloudidl.cluster.MetalVendor
+	(*OCIVendor)(nil),      // 10: cloudidl.cluster.OCIVendor
 }
 var file_cluster_shared_definition_proto_depIdxs = []int32{
 	0, // 0: cloudidl.cluster.Taint.effect:type_name -> cloudidl.cluster.TaintEffect
@@ -945,7 +1012,7 @@ func file_cluster_shared_definition_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: file_cluster_shared_definition_proto_rawDesc,
-			NumEnums:      4,
+			NumEnums:      5,
 			NumMessages:   6,
 			NumExtensions: 0,
 			NumServices:   0,

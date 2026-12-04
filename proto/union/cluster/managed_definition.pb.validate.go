@@ -210,6 +210,40 @@ func (m *NodeGroup) validate(all bool) error {
 
 	// no validation rules for Limits
 
+	for idx, item := range m.GetShapes() {
+		_, _ = idx, item
+
+		if all {
+			switch v := interface{}(item).(type) {
+			case interface{ ValidateAll() error }:
+				if err := v.ValidateAll(); err != nil {
+					errors = append(errors, NodeGroupValidationError{
+						field:  fmt.Sprintf("Shapes[%v]", idx),
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			case interface{ Validate() error }:
+				if err := v.Validate(); err != nil {
+					errors = append(errors, NodeGroupValidationError{
+						field:  fmt.Sprintf("Shapes[%v]", idx),
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			}
+		} else if v, ok := interface{}(item).(interface{ Validate() error }); ok {
+			if err := v.Validate(); err != nil {
+				return NodeGroupValidationError{
+					field:  fmt.Sprintf("Shapes[%v]", idx),
+					reason: "embedded message failed validation",
+					cause:  err,
+				}
+			}
+		}
+
+	}
+
 	if m.Weight != nil {
 		// no validation rules for Weight
 	}
@@ -291,6 +325,178 @@ var _ interface {
 	ErrorName() string
 } = NodeGroupValidationError{}
 
+// Validate checks the field values on NodeGroupShape with the rules defined in
+// the proto definition for this message. If any rules are violated, the first
+// error encountered is returned, or nil if there are no violations.
+func (m *NodeGroupShape) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on NodeGroupShape with the rules defined
+// in the proto definition for this message. If any rules are violated, the
+// result is a list of violation errors wrapped in NodeGroupShapeMultiError,
+// or nil if none found.
+func (m *NodeGroupShape) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *NodeGroupShape) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for InstanceType
+
+	for idx, item := range m.GetAllocatableResources() {
+		_, _ = idx, item
+
+		if all {
+			switch v := interface{}(item).(type) {
+			case interface{ ValidateAll() error }:
+				if err := v.ValidateAll(); err != nil {
+					errors = append(errors, NodeGroupShapeValidationError{
+						field:  fmt.Sprintf("AllocatableResources[%v]", idx),
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			case interface{ Validate() error }:
+				if err := v.Validate(); err != nil {
+					errors = append(errors, NodeGroupShapeValidationError{
+						field:  fmt.Sprintf("AllocatableResources[%v]", idx),
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			}
+		} else if v, ok := interface{}(item).(interface{ Validate() error }); ok {
+			if err := v.Validate(); err != nil {
+				return NodeGroupShapeValidationError{
+					field:  fmt.Sprintf("AllocatableResources[%v]", idx),
+					reason: "embedded message failed validation",
+					cause:  err,
+				}
+			}
+		}
+
+	}
+
+	for idx, item := range m.GetAccelerators() {
+		_, _ = idx, item
+
+		if all {
+			switch v := interface{}(item).(type) {
+			case interface{ ValidateAll() error }:
+				if err := v.ValidateAll(); err != nil {
+					errors = append(errors, NodeGroupShapeValidationError{
+						field:  fmt.Sprintf("Accelerators[%v]", idx),
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			case interface{ Validate() error }:
+				if err := v.Validate(); err != nil {
+					errors = append(errors, NodeGroupShapeValidationError{
+						field:  fmt.Sprintf("Accelerators[%v]", idx),
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			}
+		} else if v, ok := interface{}(item).(interface{ Validate() error }); ok {
+			if err := v.Validate(); err != nil {
+				return NodeGroupShapeValidationError{
+					field:  fmt.Sprintf("Accelerators[%v]", idx),
+					reason: "embedded message failed validation",
+					cause:  err,
+				}
+			}
+		}
+
+	}
+
+	// no validation rules for Architecture
+
+	if len(errors) > 0 {
+		return NodeGroupShapeMultiError(errors)
+	}
+
+	return nil
+}
+
+// NodeGroupShapeMultiError is an error wrapping multiple validation errors
+// returned by NodeGroupShape.ValidateAll() if the designated constraints
+// aren't met.
+type NodeGroupShapeMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m NodeGroupShapeMultiError) Error() string {
+	msgs := make([]string, 0, len(m))
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m NodeGroupShapeMultiError) AllErrors() []error { return m }
+
+// NodeGroupShapeValidationError is the validation error returned by
+// NodeGroupShape.Validate if the designated constraints aren't met.
+type NodeGroupShapeValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e NodeGroupShapeValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e NodeGroupShapeValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e NodeGroupShapeValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e NodeGroupShapeValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e NodeGroupShapeValidationError) ErrorName() string { return "NodeGroupShapeValidationError" }
+
+// Error satisfies the builtin error interface
+func (e NodeGroupShapeValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sNodeGroupShape.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = NodeGroupShapeValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = NodeGroupShapeValidationError{}
+
 // Validate checks the field values on NodeGroupAccelerator with the rules
 // defined in the proto definition for this message. If any rules are
 // violated, the first error encountered is returned, or nil if there are no violations.
@@ -320,6 +526,10 @@ func (m *NodeGroupAccelerator) validate(all bool) error {
 	// no validation rules for Count
 
 	// no validation rules for PartitionSize
+
+	if m.PartitionStrategy != nil {
+		// no validation rules for PartitionStrategy
+	}
 
 	if len(errors) > 0 {
 		return NodeGroupAcceleratorMultiError(errors)
