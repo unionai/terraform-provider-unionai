@@ -1,8 +1,10 @@
 package provider
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
@@ -14,6 +16,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/unionai/cloud/gen/pb-go/common"
 	"github.com/unionai/cloud/gen/pb-go/fleet"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -39,6 +42,7 @@ type deploymentValuesModel struct {
 	Cluster    types.String           `tfsdk:"cluster"`
 	View       types.String           `tfsdk:"view"`
 	ValuesYAML fleetYAMLDocumentValue `tfsdk:"values_yaml"`
+	Edits      types.List             `tfsdk:"edit"`
 	deploymentValuesRevisionMetadata
 }
 
@@ -100,6 +104,7 @@ func (r *deploymentValuesResource) Schema(_ context.Context, _ resource.SchemaRe
 				MarkdownDescription: "The paths owned by retained user edits.",
 			},
 		},
+		Blocks: map[string]schema.Block{"edit": deploymentValuesEditBlock()},
 	}
 }
 
@@ -117,20 +122,52 @@ func (r *deploymentValuesResource) Configure(_ context.Context, req resource.Con
 }
 
 func (r *deploymentValuesResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
-	var values fleetYAMLDocumentValue
-	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("values_yaml"), &values)...)
-	if !resp.Diagnostics.HasError() && !values.IsUnknown() {
-		validateDeploymentValuesYAML(values, &resp.Diagnostics)
+	var config deploymentValuesModel
+	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
+	if !resp.Diagnostics.HasError() {
+		config.valuesUpdate(ctx, false, &resp.Diagnostics)
 	}
 }
 
-func validateDeploymentValuesYAML(values fleetYAMLDocumentValue, diags *diag.Diagnostics) {
-	if values.IsNull() || values.IsUnknown() {
-		diags.AddAttributeError(path.Root("values_yaml"), "Deployment values YAML required", "Provide a YAML document in values_yaml.")
-		return
+func (model deploymentValuesModel) valuesUpdate(ctx context.Context, requireKnown bool, diags *diag.Diagnostics) *fleet.UpdateDeploymentValuesRequest {
+	values := model.ValuesYAML
+	if requireKnown {
+		edits, err := model.Edits.ToTerraformValue(ctx)
+		if err != nil || !edits.IsFullyKnown() || values.IsUnknown() || model.View.IsUnknown() {
+			diags.AddError("Unknown deployment values configuration", "Resolve values_yaml, view, and edit block inputs before saving deployment values.")
+			return nil
+		}
+	}
+	if len(model.Edits.Elements()) != 0 {
+		if !values.IsNull() && !values.IsUnknown() {
+			diags.AddAttributeError(path.Root("values_yaml"), "Conflicting deployment values modes", "Configure values_yaml or edit blocks.")
+		}
+		if !model.View.IsNull() && !model.View.IsUnknown() {
+			diags.AddAttributeError(path.Root("view"), "View requires document mode", "Set view only when using values_yaml.")
+		}
+		return &fleet.UpdateDeploymentValuesRequest{
+			Change: &fleet.UpdateDeploymentValuesRequest_Edits{Edits: &fleet.EditsChange{
+				Edits: fleetEditsFromConfig(ctx, model.Edits, diags),
+			}},
+		}
+	}
+	if values.IsUnknown() {
+		return nil
+	}
+	if values.IsNull() {
+		if !model.Edits.IsUnknown() {
+			diags.AddAttributeError(path.Root("values_yaml"), "Deployment values YAML required", "Provide a YAML document in values_yaml or configure at least one edit block.")
+		}
+		return nil
 	}
 	if _, err := canonicalizeValuesDocument([]byte(values.ValueString())); err != nil {
 		diags.AddAttributeError(path.Root("values_yaml"), "Invalid deployment values YAML", err.Error())
+	}
+	return &fleet.UpdateDeploymentValuesRequest{
+		Change: &fleet.UpdateDeploymentValuesRequest_Document{Document: &fleet.DocumentChange{
+			View:       protoFleetValuesView(model.View),
+			ValuesYaml: values.ValueString(),
+		}},
 	}
 }
 
@@ -154,10 +191,20 @@ func (r *deploymentValuesResource) ModifyPlan(ctx context.Context, req resource.
 		}
 	}
 
+	plan.Edits = normalizeFleetEditPlan(ctx, plan.Edits, state.Edits, &resp.Diagnostics)
+	sameConfig := plan.Org.Equal(state.Org) && plan.Cluster.Equal(state.Cluster) &&
+		sameFleetValuesView(plan.View, state.View) && plan.ValuesYAML.Equal(state.ValuesYAML) && plan.Edits.Equal(state.Edits)
+	ownershipChanged := false
+	if sameConfig && len(plan.Edits.Elements()) != 0 {
+		raw, diags := req.Private.GetKey(ctx, fleetManagedEditsKey)
+		resp.Diagnostics.Append(diags...)
+		edits := fleetEditsFromConfig(ctx, plan.Edits, &resp.Diagnostics)
+		ownershipChanged = !bytes.Equal(raw, encodeFleetManagedEdits(edits))
+	}
 	switch {
-	case state.ValuesRenderState.ValueString() == "FAILURE":
+	case state.ValuesRenderState.ValueString() == "FAILURE" || ownershipChanged:
 		plan.deploymentValuesRevisionMetadata = unknownDeploymentValuesRevision()
-	case plan.Org.Equal(state.Org) && plan.Cluster.Equal(state.Cluster) && sameFleetValuesView(plan.View, state.View) && plan.ValuesYAML.Equal(state.ValuesYAML):
+	case sameConfig:
 		plan.deploymentValuesRevisionMetadata = state.deploymentValuesRevisionMetadata
 	}
 	resp.Diagnostics.Append(resp.Plan.Set(ctx, &plan)...)
@@ -172,7 +219,9 @@ func (r *deploymentValuesResource) Create(ctx context.Context, req resource.Crea
 	if plan.Org.IsNull() || plan.Org.IsUnknown() {
 		plan.Org = types.StringValue(r.provider.org)
 	}
-	if !r.validateWrite(plan, &resp.Diagnostics) {
+	resp.Diagnostics.Append(r.provider.checkOrgAllowed(plan.Org.ValueString())...)
+	update := plan.valuesUpdate(ctx, true, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
 		return
 	}
 
@@ -190,7 +239,7 @@ func (r *deploymentValuesResource) Create(ctx context.Context, req resource.Crea
 		return
 	}
 
-	revision := r.writeDocument(ctx, plan, prior.GetRevision(), &resp.Diagnostics)
+	revision := r.writeValues(ctx, clusterID, update, prior.GetRevision(), &resp.Diagnostics)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -199,10 +248,14 @@ func (r *deploymentValuesResource) Create(ctx context.Context, req resource.Crea
 		resp.Diagnostics.Append(fleetRenderFailureDiagnostic(clusterID, revision))
 		return
 	}
-	if paths := changedOrDroppedFleetEditPaths(prior.GetUserEdits(), revision.GetUserEdits()); len(paths) != 0 {
-		resp.Diagnostics.AddWarning("Existing Fleet edits changed", "Saving the document changed or dropped retained edits at "+strings.Join(paths, ", ")+".")
+	if edits := update.GetEdits(); edits != nil {
+		resp.Diagnostics.Append(resp.Private.SetKey(ctx, fleetManagedEditsKey, encodeFleetManagedEdits(edits.GetEdits()))...)
+	} else {
+		if paths := changedOrDroppedFleetEditPaths(prior.GetUserEdits(), revision.GetUserEdits()); len(paths) != 0 {
+			resp.Diagnostics.AddWarning("Existing Fleet edits changed", "Saving the document changed or dropped retained edits at "+strings.Join(paths, ", ")+".")
+		}
+		warnFleetValuesDivergence(plan, revision, &resp.Diagnostics)
 	}
-	warnFleetValuesDivergence(plan, revision, &resp.Diagnostics)
 	plan.ID = types.StringValue(fleetDeploymentID(clusterID))
 	plan.setRevision(ctx, revision, &resp.Diagnostics)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
@@ -237,20 +290,32 @@ func (r *deploymentValuesResource) Read(ctx context.Context, req resource.ReadRe
 		return
 	}
 
-	state.ValuesYAML = fleetYAMLDocumentValue{StringValue: types.StringNull()}
-	if raw := revision.GetValuesYaml(); raw != "" {
-		state.ValuesYAML = fleetYAMLDocumentValue{StringValue: types.StringValue(raw)}
+	importMode, diags := req.Private.GetKey(ctx, fleetImportModeKey)
+	resp.Diagnostics.Append(diags...)
+	rawManaged, diags := req.Private.GetKey(ctx, fleetManagedEditsKey)
+	resp.Diagnostics.Append(diags...)
+	managed := decodeFleetManagedEdits(rawManaged, &resp.Diagnostics)
+	if string(importMode) == `"edits"` {
+		retained := slices.Clone(revision.GetUserEdits())
+		slices.SortFunc(retained, func(left, right *fleet.ValuesEdit) int { return slices.Compare(left.GetPath(), right.GetPath()) })
+		managed = fleetManagedEdits(retained)
+		resp.Diagnostics.Append(resp.Private.SetKey(ctx, fleetManagedEditsKey, encodeFleetManagedEdits(retained))...)
 	}
-	if req.Private != nil {
-		mode, diags := req.Private.GetKey(ctx, fleetImportModeKey)
-		resp.Diagnostics.Append(diags...)
-		if string(mode) == `"document"` {
-			if fleetRenderFailed(revision) {
-				failure := fleetRenderFailureDiagnostic(clusterID, revision)
-				resp.Diagnostics.AddWarning("Imported deployment with failed Fleet values render", failure.Detail())
-			}
-			resp.Diagnostics.Append(resp.Private.SetKey(ctx, fleetImportModeKey, nil)...)
+	state.ValuesYAML = fleetYAMLDocumentValue{StringValue: types.StringNull()}
+	if managed != nil {
+		state.Edits = reconcileFleetEditState(ctx, managed, revision.GetUserEdits(), &resp.Diagnostics)
+	} else {
+		state.Edits = types.ListValueMust(fleetEditObjectType, nil)
+		if raw := revision.GetValuesYaml(); raw != "" {
+			state.ValuesYAML = fleetYAMLDocumentValue{StringValue: types.StringValue(raw)}
 		}
+	}
+	if len(importMode) != 0 {
+		if fleetRenderFailed(revision) {
+			failure := fleetRenderFailureDiagnostic(clusterID, revision)
+			resp.Diagnostics.AddWarning("Imported deployment with failed Fleet values render", failure.Detail())
+		}
+		resp.Diagnostics.Append(resp.Private.SetKey(ctx, fleetImportModeKey, nil)...)
 	}
 	state.setRevision(ctx, revision, &resp.Diagnostics)
 	if !resp.Diagnostics.HasError() {
@@ -262,7 +327,12 @@ func (r *deploymentValuesResource) Update(ctx context.Context, req resource.Upda
 	var state, plan deploymentValuesModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
-	if resp.Diagnostics.HasError() || !r.validateWrite(plan, &resp.Diagnostics) {
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	resp.Diagnostics.Append(r.provider.checkOrgAllowed(plan.Org.ValueString())...)
+	update := plan.valuesUpdate(ctx, true, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
 		return
 	}
 	if state.Revision.ValueInt64() <= 0 {
@@ -279,18 +349,34 @@ func (r *deploymentValuesResource) Update(ctx context.Context, req resource.Upda
 		return
 	}
 
-	revision := r.writeDocument(ctx, plan, uint64(state.Revision.ValueInt64()), &resp.Diagnostics)
+	rawManaged, diags := req.Private.GetKey(ctx, fleetManagedEditsKey)
+	resp.Diagnostics.Append(diags...)
+	var nextManaged []byte
+	if edits := update.GetEdits(); edits != nil {
+		managed := decodeFleetManagedEdits(rawManaged, &resp.Diagnostics)
+		nextManaged = encodeFleetManagedEdits(edits.GetEdits())
+		edits.Edits = appendFleetEditResets(edits.GetEdits(), managed)
+	}
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	clusterID := fleetClusterID(plan.Org.ValueString(), plan.Cluster.ValueString())
+	revision := r.writeValues(ctx, clusterID, update, uint64(state.Revision.ValueInt64()), &resp.Diagnostics)
 	if resp.Diagnostics.HasError() {
 		return
 	}
 	plan.setRevision(ctx, revision, &resp.Diagnostics)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
+	if nextManaged != nil || rawManaged != nil {
+		resp.Diagnostics.Append(resp.Private.SetKey(ctx, fleetManagedEditsKey, nextManaged)...)
+	}
 	if fleetRenderFailed(revision) {
-		clusterID := fleetClusterID(plan.Org.ValueString(), plan.Cluster.ValueString())
 		resp.Diagnostics.Append(fleetRenderFailureDiagnostic(clusterID, revision))
 		return
 	}
-	warnFleetValuesDivergence(plan, revision, &resp.Diagnostics)
+	if update.GetDocument() != nil {
+		warnFleetValuesDivergence(plan, revision, &resp.Diagnostics)
+	}
 }
 
 func (r *deploymentValuesResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
@@ -308,12 +394,13 @@ func (r *deploymentValuesResource) Delete(ctx context.Context, req resource.Dele
 }
 
 func (r *deploymentValuesResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
-	org, cluster := r.provider.org, req.ID
-	if left, right, found := strings.Cut(req.ID, "/"); found {
+	identifier, edits := strings.CutSuffix(req.ID, ":edits")
+	org, cluster := r.provider.org, identifier
+	if left, right, found := strings.Cut(identifier, "/"); found {
 		org, cluster = left, right
 	}
-	if org == "" || cluster == "" || strings.Contains(req.ID, ":") || strings.Contains(cluster, "/") {
-		resp.Diagnostics.AddError("Invalid deployment values import ID", "Use cluster or org/cluster to import deployment values.")
+	if org == "" || cluster == "" || strings.Contains(identifier, ":") || strings.Contains(cluster, "/") {
+		resp.Diagnostics.AddError("Invalid deployment values import ID", "Use cluster or org/cluster to import deployment values. Append :edits to import retained edits.")
 		return
 	}
 	resp.Diagnostics.Append(r.provider.checkOrgAllowed(org)...)
@@ -323,25 +410,16 @@ func (r *deploymentValuesResource) ImportState(ctx context.Context, req resource
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), org+"/"+cluster)...)
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("org"), org)...)
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("cluster"), cluster)...)
-	resp.Diagnostics.Append(resp.Private.SetKey(ctx, fleetImportModeKey, []byte(`"document"`))...)
+	mode := `"document"`
+	if edits {
+		mode = `"edits"`
+	}
+	resp.Diagnostics.Append(resp.Private.SetKey(ctx, fleetImportModeKey, []byte(mode))...)
 }
 
-func (r *deploymentValuesResource) validateWrite(plan deploymentValuesModel, diags *diag.Diagnostics) bool {
-	diags.Append(r.provider.checkOrgAllowed(plan.Org.ValueString())...)
-	validateDeploymentValuesYAML(plan.ValuesYAML, diags)
-	return !diags.HasError()
-}
-
-func (r *deploymentValuesResource) writeDocument(ctx context.Context, plan deploymentValuesModel, expectedRevision uint64, diags *diag.Diagnostics) *fleet.DeploymentRevision {
-	clusterID := fleetClusterID(plan.Org.ValueString(), plan.Cluster.ValueString())
-	response, err := r.fleet.UpdateDeploymentValues(ctx, &fleet.UpdateDeploymentValuesRequest{
-		ClusterId:        clusterID,
-		ExpectedRevision: expectedRevision,
-		Change: &fleet.UpdateDeploymentValuesRequest_Document{Document: &fleet.DocumentChange{
-			View:       protoFleetValuesView(plan.View),
-			ValuesYaml: plan.ValuesYAML.ValueString(),
-		}},
-	})
+func (r *deploymentValuesResource) writeValues(ctx context.Context, clusterID *common.ClusterIdentifier, update *fleet.UpdateDeploymentValuesRequest, expectedRevision uint64, diags *diag.Diagnostics) *fleet.DeploymentRevision {
+	update.ClusterId, update.ExpectedRevision = clusterID, expectedRevision
+	response, err := r.fleet.UpdateDeploymentValues(ctx, update)
 	if err != nil {
 		diags.Append(fleetDeploymentValuesError("save", clusterID, err))
 		return nil
