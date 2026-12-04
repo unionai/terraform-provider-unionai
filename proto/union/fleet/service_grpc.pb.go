@@ -29,6 +29,7 @@ const (
 	FleetService_CreateDeploymentTarget_FullMethodName                 = "/cloudidl.fleet.FleetService/CreateDeploymentTarget"
 	FleetService_StartAgentInstallation_FullMethodName                 = "/cloudidl.fleet.FleetService/StartAgentInstallation"
 	FleetService_CreateAwsInfrastructure_FullMethodName                = "/cloudidl.fleet.FleetService/CreateAwsInfrastructure"
+	FleetService_CreateInfrastructure_FullMethodName                   = "/cloudidl.fleet.FleetService/CreateInfrastructure"
 	FleetService_PublishChart_FullMethodName                           = "/cloudidl.fleet.FleetService/PublishChart"
 	FleetService_RegisterChart_FullMethodName                          = "/cloudidl.fleet.FleetService/RegisterChart"
 	FleetService_SetChart_FullMethodName                               = "/cloudidl.fleet.FleetService/SetChart"
@@ -73,6 +74,12 @@ type FleetServiceClient interface {
 	// CreateAwsInfrastructure records a Union-provisioned AWS dataplane request and
 	// returns the CloudFormation quick-create link the customer must launch.
 	CreateAwsInfrastructure(ctx context.Context, in *CreateAwsInfrastructureRequest, opts ...grpc.CallOption) (*CreateAwsInfrastructureResponse, error)
+	// CreateInfrastructure records a Union-provisioned dataplane request on the
+	// cloud the request names and returns what the customer must do to grant
+	// Union access to their account or project. CreateAwsInfrastructure is the
+	// same call for AWS under its original name. On Azure the customer gives
+	// back what the grant printed by calling again; see AzureInfrastructure.
+	CreateInfrastructure(ctx context.Context, in *CreateInfrastructureRequest, opts ...grpc.CallOption) (*CreateInfrastructureResponse, error)
 	// Admin only. Stores the full values snapshot derived from the published
 	// archive. Retrying identical coordinates and content reuses the snapshot;
 	// differing content is rejected.
@@ -222,6 +229,15 @@ func (c *fleetServiceClient) StartAgentInstallation(ctx context.Context, in *Sta
 func (c *fleetServiceClient) CreateAwsInfrastructure(ctx context.Context, in *CreateAwsInfrastructureRequest, opts ...grpc.CallOption) (*CreateAwsInfrastructureResponse, error) {
 	out := new(CreateAwsInfrastructureResponse)
 	err := c.cc.Invoke(ctx, FleetService_CreateAwsInfrastructure_FullMethodName, in, out, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *fleetServiceClient) CreateInfrastructure(ctx context.Context, in *CreateInfrastructureRequest, opts ...grpc.CallOption) (*CreateInfrastructureResponse, error) {
+	out := new(CreateInfrastructureResponse)
+	err := c.cc.Invoke(ctx, FleetService_CreateInfrastructure_FullMethodName, in, out, opts...)
 	if err != nil {
 		return nil, err
 	}
@@ -414,6 +430,12 @@ type FleetServiceServer interface {
 	// CreateAwsInfrastructure records a Union-provisioned AWS dataplane request and
 	// returns the CloudFormation quick-create link the customer must launch.
 	CreateAwsInfrastructure(context.Context, *CreateAwsInfrastructureRequest) (*CreateAwsInfrastructureResponse, error)
+	// CreateInfrastructure records a Union-provisioned dataplane request on the
+	// cloud the request names and returns what the customer must do to grant
+	// Union access to their account or project. CreateAwsInfrastructure is the
+	// same call for AWS under its original name. On Azure the customer gives
+	// back what the grant printed by calling again; see AzureInfrastructure.
+	CreateInfrastructure(context.Context, *CreateInfrastructureRequest) (*CreateInfrastructureResponse, error)
 	// Admin only. Stores the full values snapshot derived from the published
 	// archive. Retrying identical coordinates and content reuses the snapshot;
 	// differing content is rejected.
@@ -504,6 +526,9 @@ func (UnimplementedFleetServiceServer) StartAgentInstallation(context.Context, *
 }
 func (UnimplementedFleetServiceServer) CreateAwsInfrastructure(context.Context, *CreateAwsInfrastructureRequest) (*CreateAwsInfrastructureResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method CreateAwsInfrastructure not implemented")
+}
+func (UnimplementedFleetServiceServer) CreateInfrastructure(context.Context, *CreateInfrastructureRequest) (*CreateInfrastructureResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method CreateInfrastructure not implemented")
 }
 func (UnimplementedFleetServiceServer) PublishChart(context.Context, *PublishChartRequest) (*PublishChartResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method PublishChart not implemented")
@@ -747,6 +772,24 @@ func _FleetService_CreateAwsInfrastructure_Handler(srv interface{}, ctx context.
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(FleetServiceServer).CreateAwsInfrastructure(ctx, req.(*CreateAwsInfrastructureRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FleetService_CreateInfrastructure_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateInfrastructureRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FleetServiceServer).CreateInfrastructure(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FleetService_CreateInfrastructure_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FleetServiceServer).CreateInfrastructure(ctx, req.(*CreateInfrastructureRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -1121,6 +1164,10 @@ var FleetService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "CreateAwsInfrastructure",
 			Handler:    _FleetService_CreateAwsInfrastructure_Handler,
+		},
+		{
+			MethodName: "CreateInfrastructure",
+			Handler:    _FleetService_CreateInfrastructure_Handler,
 		},
 		{
 			MethodName: "PublishChart",

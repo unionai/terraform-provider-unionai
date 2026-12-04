@@ -63,6 +63,9 @@ const (
 	// FleetServiceCreateAwsInfrastructureProcedure is the fully-qualified name of the FleetService's
 	// CreateAwsInfrastructure RPC.
 	FleetServiceCreateAwsInfrastructureProcedure = "/cloudidl.fleet.FleetService/CreateAwsInfrastructure"
+	// FleetServiceCreateInfrastructureProcedure is the fully-qualified name of the FleetService's
+	// CreateInfrastructure RPC.
+	FleetServiceCreateInfrastructureProcedure = "/cloudidl.fleet.FleetService/CreateInfrastructure"
 	// FleetServicePublishChartProcedure is the fully-qualified name of the FleetService's PublishChart
 	// RPC.
 	FleetServicePublishChartProcedure = "/cloudidl.fleet.FleetService/PublishChart"
@@ -129,6 +132,7 @@ var (
 	fleetServiceCreateDeploymentTargetMethodDescriptor                 = fleetServiceServiceDescriptor.Methods().ByName("CreateDeploymentTarget")
 	fleetServiceStartAgentInstallationMethodDescriptor                 = fleetServiceServiceDescriptor.Methods().ByName("StartAgentInstallation")
 	fleetServiceCreateAwsInfrastructureMethodDescriptor                = fleetServiceServiceDescriptor.Methods().ByName("CreateAwsInfrastructure")
+	fleetServiceCreateInfrastructureMethodDescriptor                   = fleetServiceServiceDescriptor.Methods().ByName("CreateInfrastructure")
 	fleetServicePublishChartMethodDescriptor                           = fleetServiceServiceDescriptor.Methods().ByName("PublishChart")
 	fleetServiceRegisterChartMethodDescriptor                          = fleetServiceServiceDescriptor.Methods().ByName("RegisterChart")
 	fleetServiceSetChartMethodDescriptor                               = fleetServiceServiceDescriptor.Methods().ByName("SetChart")
@@ -171,6 +175,12 @@ type FleetServiceClient interface {
 	// CreateAwsInfrastructure records a Union-provisioned AWS dataplane request and
 	// returns the CloudFormation quick-create link the customer must launch.
 	CreateAwsInfrastructure(context.Context, *connect.Request[fleet.CreateAwsInfrastructureRequest]) (*connect.Response[fleet.CreateAwsInfrastructureResponse], error)
+	// CreateInfrastructure records a Union-provisioned dataplane request on the
+	// cloud the request names and returns what the customer must do to grant
+	// Union access to their account or project. CreateAwsInfrastructure is the
+	// same call for AWS under its original name. On Azure the customer gives
+	// back what the grant printed by calling again; see AzureInfrastructure.
+	CreateInfrastructure(context.Context, *connect.Request[fleet.CreateInfrastructureRequest]) (*connect.Response[fleet.CreateInfrastructureResponse], error)
 	// Admin only. Stores the full values snapshot derived from the published
 	// archive. Retrying identical coordinates and content reuses the snapshot;
 	// differing content is rejected.
@@ -301,6 +311,12 @@ func NewFleetServiceClient(httpClient connect.HTTPClient, baseURL string, opts .
 			httpClient,
 			baseURL+FleetServiceCreateAwsInfrastructureProcedure,
 			connect.WithSchema(fleetServiceCreateAwsInfrastructureMethodDescriptor),
+			connect.WithClientOptions(opts...),
+		),
+		createInfrastructure: connect.NewClient[fleet.CreateInfrastructureRequest, fleet.CreateInfrastructureResponse](
+			httpClient,
+			baseURL+FleetServiceCreateInfrastructureProcedure,
+			connect.WithSchema(fleetServiceCreateInfrastructureMethodDescriptor),
 			connect.WithClientOptions(opts...),
 		),
 		publishChart: connect.NewClient[fleet.PublishChartRequest, fleet.PublishChartResponse](
@@ -439,6 +455,7 @@ type fleetServiceClient struct {
 	createDeploymentTarget                 *connect.Client[fleet.CreateDeploymentTargetRequest, fleet.CreateDeploymentTargetResponse]
 	startAgentInstallation                 *connect.Client[fleet.StartAgentInstallationRequest, fleet.StartAgentInstallationResponse]
 	createAwsInfrastructure                *connect.Client[fleet.CreateAwsInfrastructureRequest, fleet.CreateAwsInfrastructureResponse]
+	createInfrastructure                   *connect.Client[fleet.CreateInfrastructureRequest, fleet.CreateInfrastructureResponse]
 	publishChart                           *connect.Client[fleet.PublishChartRequest, fleet.PublishChartResponse]
 	registerChart                          *connect.Client[fleet.RegisterChartRequest, fleet.RegisterChartResponse]
 	setChart                               *connect.Client[fleet.SetChartRequest, fleet.SetChartResponse]
@@ -509,6 +526,11 @@ func (c *fleetServiceClient) StartAgentInstallation(ctx context.Context, req *co
 // CreateAwsInfrastructure calls cloudidl.fleet.FleetService.CreateAwsInfrastructure.
 func (c *fleetServiceClient) CreateAwsInfrastructure(ctx context.Context, req *connect.Request[fleet.CreateAwsInfrastructureRequest]) (*connect.Response[fleet.CreateAwsInfrastructureResponse], error) {
 	return c.createAwsInfrastructure.CallUnary(ctx, req)
+}
+
+// CreateInfrastructure calls cloudidl.fleet.FleetService.CreateInfrastructure.
+func (c *fleetServiceClient) CreateInfrastructure(ctx context.Context, req *connect.Request[fleet.CreateInfrastructureRequest]) (*connect.Response[fleet.CreateInfrastructureResponse], error) {
+	return c.createInfrastructure.CallUnary(ctx, req)
 }
 
 // PublishChart calls cloudidl.fleet.FleetService.PublishChart.
@@ -624,6 +646,12 @@ type FleetServiceHandler interface {
 	// CreateAwsInfrastructure records a Union-provisioned AWS dataplane request and
 	// returns the CloudFormation quick-create link the customer must launch.
 	CreateAwsInfrastructure(context.Context, *connect.Request[fleet.CreateAwsInfrastructureRequest]) (*connect.Response[fleet.CreateAwsInfrastructureResponse], error)
+	// CreateInfrastructure records a Union-provisioned dataplane request on the
+	// cloud the request names and returns what the customer must do to grant
+	// Union access to their account or project. CreateAwsInfrastructure is the
+	// same call for AWS under its original name. On Azure the customer gives
+	// back what the grant printed by calling again; see AzureInfrastructure.
+	CreateInfrastructure(context.Context, *connect.Request[fleet.CreateInfrastructureRequest]) (*connect.Response[fleet.CreateInfrastructureResponse], error)
 	// Admin only. Stores the full values snapshot derived from the published
 	// archive. Retrying identical coordinates and content reuses the snapshot;
 	// differing content is rejected.
@@ -750,6 +778,12 @@ func NewFleetServiceHandler(svc FleetServiceHandler, opts ...connect.HandlerOpti
 		FleetServiceCreateAwsInfrastructureProcedure,
 		svc.CreateAwsInfrastructure,
 		connect.WithSchema(fleetServiceCreateAwsInfrastructureMethodDescriptor),
+		connect.WithHandlerOptions(opts...),
+	)
+	fleetServiceCreateInfrastructureHandler := connect.NewUnaryHandler(
+		FleetServiceCreateInfrastructureProcedure,
+		svc.CreateInfrastructure,
+		connect.WithSchema(fleetServiceCreateInfrastructureMethodDescriptor),
 		connect.WithHandlerOptions(opts...),
 	)
 	fleetServicePublishChartHandler := connect.NewUnaryHandler(
@@ -895,6 +929,8 @@ func NewFleetServiceHandler(svc FleetServiceHandler, opts ...connect.HandlerOpti
 			fleetServiceStartAgentInstallationHandler.ServeHTTP(w, r)
 		case FleetServiceCreateAwsInfrastructureProcedure:
 			fleetServiceCreateAwsInfrastructureHandler.ServeHTTP(w, r)
+		case FleetServiceCreateInfrastructureProcedure:
+			fleetServiceCreateInfrastructureHandler.ServeHTTP(w, r)
 		case FleetServicePublishChartProcedure:
 			fleetServicePublishChartHandler.ServeHTTP(w, r)
 		case FleetServiceRegisterChartProcedure:
@@ -978,6 +1014,10 @@ func (UnimplementedFleetServiceHandler) StartAgentInstallation(context.Context, 
 
 func (UnimplementedFleetServiceHandler) CreateAwsInfrastructure(context.Context, *connect.Request[fleet.CreateAwsInfrastructureRequest]) (*connect.Response[fleet.CreateAwsInfrastructureResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("cloudidl.fleet.FleetService.CreateAwsInfrastructure is not implemented"))
+}
+
+func (UnimplementedFleetServiceHandler) CreateInfrastructure(context.Context, *connect.Request[fleet.CreateInfrastructureRequest]) (*connect.Response[fleet.CreateInfrastructureResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("cloudidl.fleet.FleetService.CreateInfrastructure is not implemented"))
 }
 
 func (UnimplementedFleetServiceHandler) PublishChart(context.Context, *connect.Request[fleet.PublishChartRequest]) (*connect.Response[fleet.PublishChartResponse], error) {
