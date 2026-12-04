@@ -19,6 +19,7 @@ require (
 	golang.org/x/oauth2 v0.30.0
 	google.golang.org/grpc v1.75.1
 	google.golang.org/protobuf v1.36.9
+	gopkg.in/yaml.v3 v3.0.1
 )
 
 require (
