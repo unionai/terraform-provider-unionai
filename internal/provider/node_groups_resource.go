@@ -188,7 +188,7 @@ func (r *NodeGroupsResource) Schema(ctx context.Context, req resource.SchemaRequ
 									},
 									"partition_strategy": schema.StringAttribute{
 										Optional:            true,
-										MarkdownDescription: partitionStrategyDescription + " Omit to leave the strategy unspecified.",
+										MarkdownDescription: partitionStrategyDescription + " Omitting this attribute clears any existing strategy on apply. Use it only with a control plane that supports this field. Older control planes discard the value, so Terraform plans the same change after every refresh.",
 									},
 									"partition_size": schema.StringAttribute{
 										Optional:            true,

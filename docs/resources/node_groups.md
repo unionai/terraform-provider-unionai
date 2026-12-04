@@ -11,7 +11,7 @@ Manages the complete set of node groups declared on a cluster. Union uses the de
 
 ~> **This resource is for customer-managed clusters.** Union manages the node groups of a Union-provisioned (BYOC) cluster, and the control plane refuses writes to them with a permission error. The same goes for a cluster whose type was never recorded. To write a customer-managed cluster's node groups, the caller needs `MANAGE_CLUSTER` on the cluster.
 
-~> **One resource owns every node group on a cluster.** Each write replaces the whole set, so a group missing from the configuration is deleted, including one created outside Terraform. Declare exactly one `unionai_node_groups` per cluster. On create, Terraform warns about any existing groups the configuration drops.
+~> **One resource owns every node group on a cluster.** Each write replaces the whole set, so a group missing from the configuration is deleted, including one created outside Terraform. Declare exactly one `unionai_node_groups` per cluster. On create, Terraform warns about any existing groups the configuration drops. Each write rebuilds node groups and accelerators from the resource schema, which drops API fields such as node group shapes and accelerator partition layouts.
 
 ### Concurrent changes
 
@@ -277,7 +277,7 @@ Required:
 Optional:
 
 - `partition_size` (String) Multi-instance partition size, e.g. `1g.5gb`. Leave unset for whole devices.
-- `partition_strategy` (String) How accelerator partitions are advertised. `none` advertises whole devices, `single` advertises one partition profile per node under the vendor resource name, and `mixed` advertises each profile under its own resource name. Omit to leave the strategy unspecified.
+- `partition_strategy` (String) How accelerator partitions are advertised. `none` advertises whole devices, `single` advertises one partition profile per node under the vendor resource name, and `mixed` advertises each profile under its own resource name. Omitting this attribute clears any existing strategy on apply. Use it only with a control plane that supports this field. Older control planes discard the value, so Terraform plans the same change after every refresh.
 
 ## Import
 

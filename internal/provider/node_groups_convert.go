@@ -3,7 +3,9 @@ package provider
 import (
 	"context"
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -72,6 +74,7 @@ var taintAttrTypes = map[string]attr.Type{
 
 const partitionStrategyDescription = "How accelerator partitions are advertised. `none` advertises whole devices, `single` advertises one partition profile per node under the vendor resource name, and `mixed` advertises each profile under its own resource name."
 
+// The lowercase strategy names match the NVIDIA device plugin and provisionctl flags.
 var partitionStrategies = map[string]cluster.PartitionStrategy{
 	"none":   cluster.PartitionStrategy_PARTITION_STRATEGY_NONE,
 	"single": cluster.PartitionStrategy_PARTITION_STRATEGY_SINGLE,
@@ -161,7 +164,8 @@ func partitionStrategyToString(strategy cluster.PartitionStrategy) (string, bool
 
 func invalidPartitionStrategy(groupName, strategy string) diag.Diagnostic {
 	return diag.NewErrorDiagnostic("Invalid accelerator partition strategy",
-		fmt.Sprintf("Node group %q: partition_strategy must be one of none, single, mixed, got %q.", groupName, strategy))
+		fmt.Sprintf("Node group %q: partition_strategy must be one of %s, got %q.",
+			groupName, strings.Join(slices.Sorted(maps.Keys(partitionStrategies)), ", "), strategy))
 }
 
 func taintEffectFromString(text string) (cluster.TaintEffect, bool) {

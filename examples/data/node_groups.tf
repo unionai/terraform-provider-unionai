@@ -7,9 +7,9 @@ output "node_groups_prod" {
 }
 
 output "prod_accelerator_partition_strategies" {
-  value = flatten([
-    for group in data.unionai_node_groups.example.node_group : [
+  value = {
+    for group in data.unionai_node_groups.example.node_group : group.name => [
       for accelerator in group.accelerator : accelerator.partition_strategy
     ]
-  ])
+  }
 }

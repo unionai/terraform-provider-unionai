@@ -194,7 +194,11 @@ const nodeGroupCPU = `
   }
 `
 
-func nodeGroupGPU(maxNodes int) string {
+func nodeGroupGPU(maxNodes int, acceleratorAttributes ...string) string {
+	var extraAttributes string
+	if len(acceleratorAttributes) > 0 {
+		extraAttributes = "\n      " + strings.Join(acceleratorAttributes, "\n      ")
+	}
 	return fmt.Sprintf(`
   node_group {
     name                = "gpu-a100"
@@ -221,10 +225,10 @@ func nodeGroupGPU(maxNodes int) string {
     accelerator {
       device       = "A100"
       manufacturer = "NVIDIA"
-      count        = 8
+      count        = 8%s
     }
   }
-`, maxNodes)
+`, maxNodes, extraAttributes)
 }
 
 func nodeGroupsConfig(clusterName string, groups ...string) string {
@@ -534,12 +538,12 @@ func TestNodeGroupsResource_PartitionStrategy(t *testing.T) {
 		{"none", cluster.PartitionStrategy_PARTITION_STRATEGY_NONE.Enum()},
 		{"single", cluster.PartitionStrategy_PARTITION_STRATEGY_SINGLE.Enum()},
 		{"mixed", cluster.PartitionStrategy_PARTITION_STRATEGY_MIXED.Enum()},
-		{},
+		{"unset", nil},
 	} {
 		group := nodeGroupGPU(4)
 		check := resource.TestCheckNoResourceAttr("data.unionai_node_groups.test", "node_group.0.accelerator.0.partition_strategy")
 		if testCase.value != nil {
-			group = strings.Replace(group, "count        = 8", fmt.Sprintf("count = 8\n      partition_strategy = %q", testCase.name), 1)
+			group = nodeGroupGPU(4, fmt.Sprintf("partition_strategy = %q", testCase.name))
 			check = resource.TestCheckResourceAttr("data.unionai_node_groups.test", "node_group.0.accelerator.0.partition_strategy", testCase.name)
 		}
 		steps = append(steps, resource.TestStep{
@@ -554,7 +558,7 @@ data "unionai_node_groups" "test" {
 				want := &cluster.NodeGroupAccelerator{PartitionStrategy: testCase.value}
 				if (actual.PartitionStrategy == nil) != (want.PartitionStrategy == nil) ||
 					actual.GetPartitionStrategy() != want.GetPartitionStrategy() {
-					return fmt.Errorf("accelerator partition strategy sent to API: got %v, want %v", actual, want)
+					return fmt.Errorf("accelerator partition strategy (%s) sent to API: got %v, want %v", testCase.name, actual, want)
 				}
 				return nil
 			}),
@@ -590,7 +594,7 @@ func TestNodeGroupsResource_ValidatesAtPlan(t *testing.T) {
 		"no instance types":  {[]string{"\n  node_group {\n    name = \"a\"\n    node_disk_size_gbs = 1\n    node_instance_types = []\n  }\n"}, `at least one instance type`},
 		"taint effect":       {[]string{group("name = \"a\"\n    taint {\n      key = \"k\"\n      effect = \"NO_SCHEDULE\"\n    }")}, `taint effect must be one of`},
 		"resource name":      {[]string{group("name = \"a\"\n    allocatable_resources = { CPU = \"1\" }")}, `allocatable_resources keys must be one of`},
-		"partition strategy": {[]string{strings.Replace(nodeGroupGPU(4), "count        = 8", "count = 8\n      partition_strategy = \"MIXED\"", 1)}, `partition_strategy must be one of`},
+		"partition strategy": {[]string{nodeGroupGPU(4, `partition_strategy = "MIXED"`)}, `partition_strategy must be one of`},
 		"accelerator count":  {[]string{group("name = \"a\"\n    accelerator {\n      device = \"T4\"\n      manufacturer = \"NVIDIA\"\n      count = 0\n    }")}, `accelerator count must be greater than 0`},
 	}
 

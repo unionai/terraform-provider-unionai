@@ -21,11 +21,11 @@ output "prod_gpu_groups" {
 }
 
 output "prod_accelerator_partition_strategies" {
-  value = flatten([
-    for group in data.unionai_node_groups.prod.node_group : [
+  value = {
+    for group in data.unionai_node_groups.prod.node_group : group.name => [
       for accelerator in group.accelerator : accelerator.partition_strategy
     ]
-  ])
+  }
 }
 ```
 
@@ -43,5 +43,4 @@ output "prod_accelerator_partition_strategies" {
 
 - `id` (String) Identifier in the form `org/cluster`.
 - `generation` (Number) The cluster's node group change counter. `0` means the node groups have never been written.
-- `node_group` (List of Object) The cluster's node groups, sorted by name. Each has the attributes of the resource's `node_group` block (`name`, `min_nodes`, `max_nodes`, `node_disk_size_gbs`, `node_instance_types`, `spot_instances`, `capacity_types`, `architecture`, `weight`, `max_pods`, `labels`, `limits`, `allocatable_resources`, `taint` and `accelerator`). Unset numbers read as `0`, and unset collections as empty. `architecture` and `weight` are null when unset.
-- `node_group.accelerator.partition_strategy` (String) How accelerator partitions are advertised. `none` advertises whole devices, `single` advertises one partition profile per node under the vendor resource name, and `mixed` advertises each profile under its own resource name. Null when unspecified.
+- `node_group` (List of Object) The cluster's node groups, sorted by name. Each has the attributes of the resource's `node_group` block (`name`, `min_nodes`, `max_nodes`, `node_disk_size_gbs`, `node_instance_types`, `spot_instances`, `capacity_types`, `architecture`, `weight`, `max_pods`, `labels`, `limits`, `allocatable_resources`, `taint` and `accelerator`). Unset numbers read as `0`, and unset collections as empty. `architecture`, `weight`, and `accelerator.partition_strategy` are null when unset. The accelerator strategy is `none` for whole devices, `single` for one partition profile per node under the vendor resource name, or `mixed` for a separate resource name per profile.
