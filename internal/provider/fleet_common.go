@@ -1,7 +1,6 @@
 package provider
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"math"
@@ -15,7 +14,6 @@ import (
 	"github.com/unionai/cloud/gen/pb-go/fleet"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
-	"gopkg.in/yaml.v3"
 )
 
 const (
@@ -130,29 +128,6 @@ func changedOrDroppedFleetEditPaths(prior, updated []*fleet.ValuesEdit) []string
 	}
 	slices.Sort(changed)
 	return changed
-}
-
-func equalFleetEditValues(left, right string) bool {
-	if left == right {
-		return true
-	}
-	canonical := func(raw string) (fleetYAMLDocument, error) {
-		var value yaml.Node
-		if err := yaml.Unmarshal([]byte(raw), &value); err != nil {
-			return fleetYAMLDocument{}, err
-		}
-		if len(value.Content) != 1 {
-			return fleetYAMLDocument{}, nodeError("edit value must have one YAML root", &value)
-		}
-		node, err := canonicalNode(value.Content[0])
-		if err != nil {
-			return fleetYAMLDocument{}, err
-		}
-		return encodeDocument(node)
-	}
-	a, errA := canonical(left)
-	b, errB := canonical(right)
-	return errA == nil && errB == nil && bytes.Equal(a.YAML, b.YAML)
 }
 
 func checkFleetRevision(revision *fleet.DeploymentRevision, diags *diag.Diagnostics) bool {
