@@ -55,6 +55,9 @@ resource "unionai_node_groups" "prod" {
       device       = "A100"
       manufacturer = "NVIDIA"
       count        = 8
+
+      # Set this only if the control plane supports it and the devices use mixed resource naming.
+      # partition_strategy = "PARTITION_STRATEGY_MIXED"
     }
   }
 }
@@ -277,7 +280,7 @@ Required:
 Optional:
 
 - `partition_size` (String) Multi-instance partition size, e.g. `1g.5gb`. Leave unset for whole devices.
-- `partition_strategy` (String) How accelerator partitions are advertised. `none` advertises whole devices, `single` advertises one partition profile per node under the vendor resource name, and `mixed` advertises each profile under its own resource name. Omitting this attribute clears any existing strategy on apply. Use it only with a control plane that supports this field. Older control planes discard the value, so Terraform plans the same change after every refresh.
+- `partition_strategy` (String) How accelerator partitions are advertised. `PARTITION_STRATEGY_NONE` advertises whole devices, `PARTITION_STRATEGY_SINGLE` advertises one partition profile per node under the vendor resource name, and `PARTITION_STRATEGY_MIXED` advertises each profile under its own resource name. Omitting this attribute clears any existing strategy on apply. Use it only with a control plane that supports this field. Older control planes discard the value, so Terraform plans the same change after every refresh.
 
 ## Import
 

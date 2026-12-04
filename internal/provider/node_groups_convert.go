@@ -72,13 +72,12 @@ var taintAttrTypes = map[string]attr.Type{
 	"effect": types.StringType,
 }
 
-const partitionStrategyDescription = "How accelerator partitions are advertised. `none` advertises whole devices, `single` advertises one partition profile per node under the vendor resource name, and `mixed` advertises each profile under its own resource name."
+const partitionStrategyDescription = "How accelerator partitions are advertised. `PARTITION_STRATEGY_NONE` advertises whole devices, `PARTITION_STRATEGY_SINGLE` advertises one partition profile per node under the vendor resource name, and `PARTITION_STRATEGY_MIXED` advertises each profile under its own resource name."
 
-// The lowercase strategy names match the NVIDIA device plugin and provisionctl flags.
 var partitionStrategies = map[string]cluster.PartitionStrategy{
-	"none":   cluster.PartitionStrategy_PARTITION_STRATEGY_NONE,
-	"single": cluster.PartitionStrategy_PARTITION_STRATEGY_SINGLE,
-	"mixed":  cluster.PartitionStrategy_PARTITION_STRATEGY_MIXED,
+	"PARTITION_STRATEGY_NONE":   cluster.PartitionStrategy_PARTITION_STRATEGY_NONE,
+	"PARTITION_STRATEGY_SINGLE": cluster.PartitionStrategy_PARTITION_STRATEGY_SINGLE,
+	"PARTITION_STRATEGY_MIXED":  cluster.PartitionStrategy_PARTITION_STRATEGY_MIXED,
 }
 
 var acceleratorAttrTypes = map[string]attr.Type{
@@ -153,12 +152,8 @@ func architectureToString(architecture cluster.NodeArchitecture) (string, bool) 
 }
 
 func partitionStrategyToString(strategy cluster.PartitionStrategy) (string, bool) {
-	name, ok := cluster.PartitionStrategy_name[int32(strategy)]
-	if !ok {
-		return "", false
-	}
-	name = strings.ToLower(strings.TrimPrefix(name, "PARTITION_STRATEGY_"))
-	_, ok = partitionStrategies[name]
+	name := cluster.PartitionStrategy_name[int32(strategy)]
+	_, ok := partitionStrategies[name]
 	return name, ok
 }
 

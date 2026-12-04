@@ -535,9 +535,9 @@ func TestNodeGroupsResource_PartitionStrategy(t *testing.T) {
 		name  string
 		value *cluster.PartitionStrategy
 	}{
-		{"none", cluster.PartitionStrategy_PARTITION_STRATEGY_NONE.Enum()},
-		{"single", cluster.PartitionStrategy_PARTITION_STRATEGY_SINGLE.Enum()},
-		{"mixed", cluster.PartitionStrategy_PARTITION_STRATEGY_MIXED.Enum()},
+		{"PARTITION_STRATEGY_NONE", cluster.PartitionStrategy_PARTITION_STRATEGY_NONE.Enum()},
+		{"PARTITION_STRATEGY_SINGLE", cluster.PartitionStrategy_PARTITION_STRATEGY_SINGLE.Enum()},
+		{"PARTITION_STRATEGY_MIXED", cluster.PartitionStrategy_PARTITION_STRATEGY_MIXED.Enum()},
 		{"unset", nil},
 	} {
 		group := nodeGroupGPU(4)
@@ -584,18 +584,19 @@ func TestNodeGroupsResource_ValidatesAtPlan(t *testing.T) {
 		groups []string
 		err    string
 	}{
-		"bad name":           {[]string{group(`name = "1-bad"`)}, `Invalid node group name`},
-		"duplicate name":     {[]string{group(`name = "a"`), group(`name = "a"` + "\n    max_nodes = 3")}, `Duplicate node group name`},
-		"weight":             {[]string{group("name = \"a\"\n    weight = 0")}, `weight must be between 1 and 100`},
-		"capacity type":      {[]string{group("name = \"a\"\n    capacity_types = [\"PREEMPTIBLE\"]")}, `capacity_types entries must be one of`},
-		"architecture":       {[]string{group("name = \"a\"\n    architecture = \"x86\"")}, `architecture must be one of`},
-		"bounds":             {[]string{group("name = \"a\"\n    min_nodes = 5\n    max_nodes = 2")}, `min_nodes \(5\) is greater than max_nodes`},
-		"disk size":          {[]string{"\n  node_group {\n    name = \"a\"\n    node_disk_size_gbs = 0\n    node_instance_types = [\"m\"]\n  }\n"}, `node_disk_size_gbs must be between 1`},
-		"no instance types":  {[]string{"\n  node_group {\n    name = \"a\"\n    node_disk_size_gbs = 1\n    node_instance_types = []\n  }\n"}, `at least one instance type`},
-		"taint effect":       {[]string{group("name = \"a\"\n    taint {\n      key = \"k\"\n      effect = \"NO_SCHEDULE\"\n    }")}, `taint effect must be one of`},
-		"resource name":      {[]string{group("name = \"a\"\n    allocatable_resources = { CPU = \"1\" }")}, `allocatable_resources keys must be one of`},
-		"partition strategy": {[]string{nodeGroupGPU(4, `partition_strategy = "MIXED"`)}, `partition_strategy must be one of`},
-		"accelerator count":  {[]string{group("name = \"a\"\n    accelerator {\n      device = \"T4\"\n      manufacturer = \"NVIDIA\"\n      count = 0\n    }")}, `accelerator count must be greater than 0`},
+		"bad name":                   {[]string{group(`name = "1-bad"`)}, `Invalid node group name`},
+		"duplicate name":             {[]string{group(`name = "a"`), group(`name = "a"` + "\n    max_nodes = 3")}, `Duplicate node group name`},
+		"weight":                     {[]string{group("name = \"a\"\n    weight = 0")}, `weight must be between 1 and 100`},
+		"capacity type":              {[]string{group("name = \"a\"\n    capacity_types = [\"PREEMPTIBLE\"]")}, `capacity_types entries must be one of`},
+		"architecture":               {[]string{group("name = \"a\"\n    architecture = \"x86\"")}, `architecture must be one of`},
+		"bounds":                     {[]string{group("name = \"a\"\n    min_nodes = 5\n    max_nodes = 2")}, `min_nodes \(5\) is greater than max_nodes`},
+		"disk size":                  {[]string{"\n  node_group {\n    name = \"a\"\n    node_disk_size_gbs = 0\n    node_instance_types = [\"m\"]\n  }\n"}, `node_disk_size_gbs must be between 1`},
+		"no instance types":          {[]string{"\n  node_group {\n    name = \"a\"\n    node_disk_size_gbs = 1\n    node_instance_types = []\n  }\n"}, `at least one instance type`},
+		"taint effect":               {[]string{group("name = \"a\"\n    taint {\n      key = \"k\"\n      effect = \"NO_SCHEDULE\"\n    }")}, `taint effect must be one of`},
+		"resource name":              {[]string{group("name = \"a\"\n    allocatable_resources = { CPU = \"1\" }")}, `allocatable_resources keys must be one of`},
+		"short partition strategy":   {[]string{nodeGroupGPU(4, `partition_strategy = "mixed"`)}, `partition_strategy must be one of\s+PARTITION_STRATEGY_MIXED,\s+PARTITION_STRATEGY_NONE,\s+PARTITION_STRATEGY_SINGLE`},
+		"unknown partition strategy": {[]string{nodeGroupGPU(4, `partition_strategy = "PARTITION_STRATEGY_UNKNOWN"`)}, `partition_strategy must be one of`},
+		"accelerator count":          {[]string{group("name = \"a\"\n    accelerator {\n      device = \"T4\"\n      manufacturer = \"NVIDIA\"\n      count = 0\n    }")}, `accelerator count must be greater than 0`},
 	}
 
 	for name, tc := range cases {

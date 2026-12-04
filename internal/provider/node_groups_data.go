@@ -99,7 +99,7 @@ func (d *NodeGroupsDataSource) Schema(ctx context.Context, req datasource.Schema
 									"manufacturer":       computedString("Manufacturer."),
 									"count":              computedInt("Devices per node."),
 									"partition_size":     computedString("Multi-instance partition size."),
-									"partition_strategy": computedString(partitionStrategyDescription + " Null when unspecified."),
+									"partition_strategy": computedString(partitionStrategyDescription + " Null when unset or reported as `PARTITION_STRATEGY_UNKNOWN` by the API."),
 								},
 							},
 						},
