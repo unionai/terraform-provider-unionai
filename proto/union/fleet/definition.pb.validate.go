@@ -3795,6 +3795,93 @@ func (m *InfrastructureProvisioningDetail) validate(all bool) error {
 
 	// no validation rules for Tier
 
+	if all {
+		switch v := interface{}(m.GetGcp()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, InfrastructureProvisioningDetailValidationError{
+					field:  "Gcp",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, InfrastructureProvisioningDetailValidationError{
+					field:  "Gcp",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetGcp()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return InfrastructureProvisioningDetailValidationError{
+				field:  "Gcp",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
+
+	if all {
+		switch v := interface{}(m.GetAws()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, InfrastructureProvisioningDetailValidationError{
+					field:  "Aws",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, InfrastructureProvisioningDetailValidationError{
+					field:  "Aws",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetAws()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return InfrastructureProvisioningDetailValidationError{
+				field:  "Aws",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
+
+	if all {
+		switch v := interface{}(m.GetAzure()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, InfrastructureProvisioningDetailValidationError{
+					field:  "Azure",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, InfrastructureProvisioningDetailValidationError{
+					field:  "Azure",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetAzure()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return InfrastructureProvisioningDetailValidationError{
+				field:  "Azure",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
+
 	if len(errors) > 0 {
 		return InfrastructureProvisioningDetailMultiError(errors)
 	}
@@ -3876,6 +3963,462 @@ var _ interface {
 	Cause() error
 	ErrorName() string
 } = InfrastructureProvisioningDetailValidationError{}
+
+// Validate checks the field values on AwsAccess with the rules defined in the
+// proto definition for this message. If any rules are violated, the first
+// error encountered is returned, or nil if there are no violations.
+func (m *AwsAccess) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on AwsAccess with the rules defined in
+// the proto definition for this message. If any rules are violated, the
+// result is a list of violation errors wrapped in AwsAccessMultiError, or nil
+// if none found.
+func (m *AwsAccess) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *AwsAccess) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for CloudformationQuickCreateUrl
+
+	// no validation rules for RoleArn
+
+	// no validation rules for ExternalId
+
+	if len(errors) > 0 {
+		return AwsAccessMultiError(errors)
+	}
+
+	return nil
+}
+
+// AwsAccessMultiError is an error wrapping multiple validation errors returned
+// by AwsAccess.ValidateAll() if the designated constraints aren't met.
+type AwsAccessMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m AwsAccessMultiError) Error() string {
+	msgs := make([]string, 0, len(m))
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m AwsAccessMultiError) AllErrors() []error { return m }
+
+// AwsAccessValidationError is the validation error returned by
+// AwsAccess.Validate if the designated constraints aren't met.
+type AwsAccessValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e AwsAccessValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e AwsAccessValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e AwsAccessValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e AwsAccessValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e AwsAccessValidationError) ErrorName() string { return "AwsAccessValidationError" }
+
+// Error satisfies the builtin error interface
+func (e AwsAccessValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sAwsAccess.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = AwsAccessValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = AwsAccessValidationError{}
+
+// Validate checks the field values on GcpAccess with the rules defined in the
+// proto definition for this message. If any rules are violated, the first
+// error encountered is returned, or nil if there are no violations.
+func (m *GcpAccess) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on GcpAccess with the rules defined in
+// the proto definition for this message. If any rules are violated, the
+// result is a list of violation errors wrapped in GcpAccessMultiError, or nil
+// if none found.
+func (m *GcpAccess) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *GcpAccess) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for SetupScript
+
+	// no validation rules for AdminServiceAccount
+
+	// no validation rules for WorkloadIdentityProvider
+
+	if len(errors) > 0 {
+		return GcpAccessMultiError(errors)
+	}
+
+	return nil
+}
+
+// GcpAccessMultiError is an error wrapping multiple validation errors returned
+// by GcpAccess.ValidateAll() if the designated constraints aren't met.
+type GcpAccessMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m GcpAccessMultiError) Error() string {
+	msgs := make([]string, 0, len(m))
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m GcpAccessMultiError) AllErrors() []error { return m }
+
+// GcpAccessValidationError is the validation error returned by
+// GcpAccess.Validate if the designated constraints aren't met.
+type GcpAccessValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e GcpAccessValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e GcpAccessValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e GcpAccessValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e GcpAccessValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e GcpAccessValidationError) ErrorName() string { return "GcpAccessValidationError" }
+
+// Error satisfies the builtin error interface
+func (e GcpAccessValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sGcpAccess.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = GcpAccessValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = GcpAccessValidationError{}
+
+// Validate checks the field values on AzureAccess with the rules defined in
+// the proto definition for this message. If any rules are violated, the first
+// error encountered is returned, or nil if there are no violations.
+func (m *AzureAccess) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on AzureAccess with the rules defined in
+// the proto definition for this message. If any rules are violated, the
+// result is a list of violation errors wrapped in AzureAccessMultiError, or
+// nil if none found.
+func (m *AzureAccess) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *AzureAccess) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for SetupScript
+
+	// no validation rules for ResourceGroup
+
+	// no validation rules for AdminIdentity
+
+	if all {
+		switch v := interface{}(m.GetAccessGrant()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, AzureAccessValidationError{
+					field:  "AccessGrant",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, AzureAccessValidationError{
+					field:  "AccessGrant",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetAccessGrant()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return AzureAccessValidationError{
+				field:  "AccessGrant",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
+
+	// no validation rules for Region
+
+	if len(errors) > 0 {
+		return AzureAccessMultiError(errors)
+	}
+
+	return nil
+}
+
+// AzureAccessMultiError is an error wrapping multiple validation errors
+// returned by AzureAccess.ValidateAll() if the designated constraints aren't met.
+type AzureAccessMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m AzureAccessMultiError) Error() string {
+	msgs := make([]string, 0, len(m))
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m AzureAccessMultiError) AllErrors() []error { return m }
+
+// AzureAccessValidationError is the validation error returned by
+// AzureAccess.Validate if the designated constraints aren't met.
+type AzureAccessValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e AzureAccessValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e AzureAccessValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e AzureAccessValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e AzureAccessValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e AzureAccessValidationError) ErrorName() string { return "AzureAccessValidationError" }
+
+// Error satisfies the builtin error interface
+func (e AzureAccessValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sAzureAccess.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = AzureAccessValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = AzureAccessValidationError{}
+
+// Validate checks the field values on AzureAccessGrant with the rules defined
+// in the proto definition for this message. If any rules are violated, the
+// first error encountered is returned, or nil if there are no violations.
+func (m *AzureAccessGrant) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on AzureAccessGrant with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// AzureAccessGrantMultiError, or nil if none found.
+func (m *AzureAccessGrant) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *AzureAccessGrant) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for TenantId
+
+	// no validation rules for SubscriptionId
+
+	// no validation rules for AdminClientId
+
+	// no validation rules for BackendClientId
+
+	// no validation rules for WorkerClientId
+
+	if len(errors) > 0 {
+		return AzureAccessGrantMultiError(errors)
+	}
+
+	return nil
+}
+
+// AzureAccessGrantMultiError is an error wrapping multiple validation errors
+// returned by AzureAccessGrant.ValidateAll() if the designated constraints
+// aren't met.
+type AzureAccessGrantMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m AzureAccessGrantMultiError) Error() string {
+	msgs := make([]string, 0, len(m))
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m AzureAccessGrantMultiError) AllErrors() []error { return m }
+
+// AzureAccessGrantValidationError is the validation error returned by
+// AzureAccessGrant.Validate if the designated constraints aren't met.
+type AzureAccessGrantValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e AzureAccessGrantValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e AzureAccessGrantValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e AzureAccessGrantValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e AzureAccessGrantValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e AzureAccessGrantValidationError) ErrorName() string { return "AzureAccessGrantValidationError" }
+
+// Error satisfies the builtin error interface
+func (e AzureAccessGrantValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sAzureAccessGrant.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = AzureAccessGrantValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = AzureAccessGrantValidationError{}
 
 // Validate checks the field values on ValuesRenderStatus with the rules
 // defined in the proto definition for this message. If any rules are

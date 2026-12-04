@@ -1066,6 +1066,47 @@ func (m *Identity) validate(all bool) error {
 			}
 		}
 
+	case *Identity_Workload:
+		if v == nil {
+			err := IdentityValidationError{
+				field:  "Principal",
+				reason: "oneof value cannot be a typed-nil",
+			}
+			if !all {
+				return err
+			}
+			errors = append(errors, err)
+		}
+
+		if all {
+			switch v := interface{}(m.GetWorkload()).(type) {
+			case interface{ ValidateAll() error }:
+				if err := v.ValidateAll(); err != nil {
+					errors = append(errors, IdentityValidationError{
+						field:  "Workload",
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			case interface{ Validate() error }:
+				if err := v.Validate(); err != nil {
+					errors = append(errors, IdentityValidationError{
+						field:  "Workload",
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			}
+		} else if v, ok := interface{}(m.GetWorkload()).(interface{ Validate() error }); ok {
+			if err := v.Validate(); err != nil {
+				return IdentityValidationError{
+					field:  "Workload",
+					reason: "embedded message failed validation",
+					cause:  err,
+				}
+			}
+		}
+
 	default:
 		_ = v // ensures v is used
 	}
@@ -1146,6 +1187,114 @@ var _ interface {
 	Cause() error
 	ErrorName() string
 } = IdentityValidationError{}
+
+// Validate checks the field values on WorkloadIdentity with the rules defined
+// in the proto definition for this message. If any rules are violated, the
+// first error encountered is returned, or nil if there are no violations.
+func (m *WorkloadIdentity) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on WorkloadIdentity with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// WorkloadIdentityMultiError, or nil if none found.
+func (m *WorkloadIdentity) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *WorkloadIdentity) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for Subject
+
+	// no validation rules for Organization
+
+	// no validation rules for Project
+
+	// no validation rules for Domain
+
+	if len(errors) > 0 {
+		return WorkloadIdentityMultiError(errors)
+	}
+
+	return nil
+}
+
+// WorkloadIdentityMultiError is an error wrapping multiple validation errors
+// returned by WorkloadIdentity.ValidateAll() if the designated constraints
+// aren't met.
+type WorkloadIdentityMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m WorkloadIdentityMultiError) Error() string {
+	msgs := make([]string, 0, len(m))
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m WorkloadIdentityMultiError) AllErrors() []error { return m }
+
+// WorkloadIdentityValidationError is the validation error returned by
+// WorkloadIdentity.Validate if the designated constraints aren't met.
+type WorkloadIdentityValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e WorkloadIdentityValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e WorkloadIdentityValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e WorkloadIdentityValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e WorkloadIdentityValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e WorkloadIdentityValidationError) ErrorName() string { return "WorkloadIdentityValidationError" }
+
+// Error satisfies the builtin error interface
+func (e WorkloadIdentityValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sWorkloadIdentity.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = WorkloadIdentityValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = WorkloadIdentityValidationError{}
 
 // Validate checks the field values on Authorship with the rules defined in the
 // proto definition for this message. If any rules are violated, the first
