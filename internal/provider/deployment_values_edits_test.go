@@ -2,11 +2,14 @@ package provider
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/hashicorp/terraform-plugin-framework/types/basetypes"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
@@ -91,8 +94,8 @@ func TestDeploymentValuesEdits_Lifecycle(t *testing.T) {
 		ProtoV6ProviderFactories: factories,
 		CheckDestroy: func(*terraform.State) error {
 			_, writes := fake.requests()
-			if len(writes) != 3 || fake.snapshot(fakeFleetTargetKey).GetRevision() != 5 {
-				return fmt.Errorf("destroy modified Fleet values")
+			if len(writes) != 2 || fake.snapshot(fakeFleetTargetKey).GetRevision() != 5 {
+				return fmt.Errorf("destroy modified Fleet values or unexpected write count %d", len(writes))
 			}
 			return nil
 		},
@@ -124,7 +127,7 @@ func TestDeploymentValuesEdits_Lifecycle(t *testing.T) {
 			{
 				Config: reordered,
 				Check: resource.ComposeTestCheckFunc(
-					checkFleetEditWrite(fake, 2, 3, nested, literal, null, remove, reset),
+					checkFleetEditWrite(fake, 1, 2, literal, nested, null, remove, reset),
 					resource.TestCheckResourceAttr(fleetValuesAddress, "revision", "3"),
 					resource.TestCheckResourceAttr(fleetValuesAddress, "edit.0.path.1", "example"),
 				),
@@ -133,7 +136,7 @@ func TestDeploymentValuesEdits_Lifecycle(t *testing.T) {
 				PreConfig: func() { editFakeFleetOutOfBand(t, fake, fleetSet("24", "replicas")) },
 				Config:    editValuesConfig(nested, literal, null),
 				Check: resource.ComposeTestCheckFunc(
-					checkFleetEditWrite(fake, 3, 4, nested, literal, null, fleetReset("feature")),
+					checkFleetEditWrite(fake, 2, 4, fleetReset("feature")),
 					resource.TestCheckResourceAttr(fleetValuesAddress, "edit.#", "3"),
 					func(*terraform.State) error {
 						rendered := fake.snapshot(fakeFleetTargetKey).GetValuesYaml()
@@ -160,7 +163,7 @@ func TestDeploymentValuesEdits_OwnershipOnlyChange(t *testing.T) {
 				PreConfig: func() { editFakeFleetOutOfBand(t, fake, fleetReset("feature")) },
 				Config:    editValuesConfig(keep),
 				Check: resource.ComposeTestCheckFunc(
-					checkFleetEditWrite(fake, 2, 3, keep, fleetReset("feature")),
+					checkFleetEditWrite(fake, 2, 3, fleetReset("feature")),
 					resource.TestCheckResourceAttr(fleetValuesAddress, "revision", "3"),
 				),
 			},
@@ -325,6 +328,11 @@ func TestDeploymentValuesEdits_Validation(t *testing.T) {
 		{"missing value", noValue, "Invalid Fleet SET value"},
 		{"value on remove", editValuesConfig(unexpectedValue), "Unexpected Fleet edit value"},
 		{"multiple YAML values", editValuesConfig(fleetSet("true\n---\nfalse", "feature")), "Invalid Fleet SET value"},
+		{"non-round-trippable newline", editValuesConfig(fleetSet(`"\n"`, "script")), "round-tripped"},
+		{"non-round-trippable leading empty line", editValuesConfig(fleetSet(`"\nfoo"`, "script")), "round-tripped"},
+		{"non-round-trippable leading tab", editValuesConfig(fleetSet(`"\tfoo\nbar"`, "script")), "round-tripped"},
+		{"non-round-trippable merge key", editValuesConfig(fleetSet(`"<<"`, "script")), "round-tripped"},
+		{"control char", editValuesConfig(fleetSet(`"ok\u0085"`, "script")), "unsupported control"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			resource.UnitTest(t, resource.TestCase{
@@ -353,10 +361,19 @@ func TestFleetEditYAML(t *testing.T) {
 			t.Errorf("expected distinct values %q and %q", pair[0], pair[1])
 		}
 	}
-	for _, raw := range []string{"", "---\nnull\n---\nnull", "&anchor SENTINEL_SECRET", "SENTINEL_SECRET: [", "{SENTINEL_SECRET: 1, SENTINEL_SECRET: 2}"} {
+	for _, raw := range []string{"", "---\nnull\n---\nnull", "&anchor SENTINEL_SECRET", "SENTINEL_SECRET: [", "{SENTINEL_SECRET: 1, SENTINEL_SECRET: 2}", `"\nSENTINEL_SECRET"`, `"\n"`, `"\tSENTINEL_SECRET\nline2"`, `"<<"`, `{nested: "\n"}`, `"SENTINEL_SECRET\u0085"`} {
 		if _, err := canonicalFleetEditYAML(raw); err == nil || strings.Contains(err.Error(), "SENTINEL_SECRET") {
-			t.Errorf("expected a redacted diagnostic, got %v", err)
+			t.Errorf("expected a redacted diagnostic for %q, got %v", raw, err)
 		}
+	}
+	if got := (fleetEditValueYAML{StringValue: basetypes.NewStringNull()}).String(); got != "<null>" {
+		t.Fatalf("unexpected null String(): %q", got)
+	}
+	if got := (fleetEditValueYAML{StringValue: basetypes.NewStringUnknown()}).String(); got != "<unknown>" {
+		t.Fatalf("unexpected unknown String(): %q", got)
+	}
+	if got := (fleetEditValueYAML{StringValue: basetypes.NewStringValue("SENTINEL_SECRET")}).String(); got != "<sensitive>" || strings.Contains(got, "SENTINEL_SECRET") {
+		t.Fatalf("unexpected sensitive String(): %q", got)
 	}
 	for _, raw := range []string{`"first\nsecond\n"`, `{nested: "first\nsecond\n"}`, `["first\nsecond\n\n"]`, "18446744073709551615"} {
 		canonical, err := canonicalFleetEditYAML(raw)
@@ -407,4 +424,214 @@ func TestFakeFleetEdits_ParentAndExactReset(t *testing.T) {
 	if !slices.EqualFunc(got, []*fleet.ValuesEdit{unrelated, fleetRemove("settings")}, func(a, b *fleet.ValuesEdit) bool { return proto.Equal(a, b) }) {
 		t.Fatal("a parent REMOVE must replace its descendant edit and retain unrelated edits")
 	}
+}
+
+func TestDeploymentValuesEdits_TraceLogRedactsYAML(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "terraform-edits-trace.log")
+	t.Setenv("TF_LOG_SDK_FRAMEWORK", "TRACE")
+	t.Setenv("TF_LOG_PATH", logPath)
+
+	_, factories := newFleetTestServer(t)
+	first := editValuesConfig(fleetSet(`"SENTINEL_SECRET"`, "secret"))
+	equiv := editValuesConfig(fleetSet("SENTINEL_SECRET", "secret"))
+	second := editValuesConfig(fleetSet(`"SENTINEL_SECRET_2"`, "secret"))
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{Config: first},
+			{Config: equiv, PlanOnly: true},
+			{Config: second},
+		},
+	})
+
+	data, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatalf("read trace log: %v", err)
+	}
+	logs := string(data)
+	if !strings.Contains(logs, "Calling provider defined type-based SemanticEquals") {
+		t.Fatal("expected framework TRACE logs to include SemanticEquals calls")
+	}
+	if !strings.Contains(logs, "tf_value_type=<sensitive>") {
+		t.Fatal("expected framework TRACE logs to redact edit value_yaml as <sensitive>")
+	}
+	if strings.Contains(logs, "SENTINEL_SECRET") {
+		t.Fatal("Terraform provider TRACE log exposed sensitive edit.value_yaml")
+	}
+}
+
+func TestDeploymentValuesEdits_DescendantDriftAndSendOnlyChanged(t *testing.T) {
+	fake, factories := newFleetTestServer(t)
+	settingsOwn := fleetSet("{mode: own}", "settings")
+	settingsConsole := fleetSet("{mode: console}", "settings")
+	replicas20 := fleetSet("20", "replicas")
+	replicas24 := fleetSet("24", "replicas")
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{Config: editValuesConfig(settingsOwn, replicas20)},
+			{
+				PreConfig: func() { editFakeFleetOutOfBand(t, fake, fleetSet("console", "settings", "mode")) },
+				Config:    editValuesConfig(settingsOwn, replicas20),
+				PlanOnly:  true, ExpectNonEmptyPlan: true,
+				ConfigPlanChecks: resource.ConfigPlanChecks{PostApplyPostRefresh: []plancheck.PlanCheck{
+					plancheck.ExpectResourceAction(fleetValuesAddress, plancheck.ResourceActionUpdate),
+				}},
+			},
+			{
+				// Adopting the console edit while changing replicas sends only replicas and keeps the deeper edit intact.
+				Config: editValuesConfig(settingsConsole, replicas24),
+				Check: resource.ComposeTestCheckFunc(
+					checkFleetEditWrite(fake, 2, 3, replicas24),
+					func(*terraform.State) error {
+						rendered := fake.snapshot(fakeFleetTargetKey).GetValuesYaml()
+						if !strings.Contains(rendered, "mode: console") || !strings.Contains(rendered, "replicas: 24") {
+							return fmt.Errorf("unexpected rendered values after partial update:\n%s", rendered)
+						}
+						return nil
+					},
+				),
+			},
+			{
+				// Restoring settings to own sends only settings and replaces the deeper edit.
+				Config: editValuesConfig(settingsOwn, replicas24),
+				Check: resource.ComposeTestCheckFunc(
+					checkFleetEditWrite(fake, 3, 4, fleetSet("mode: own", "settings")),
+					func(*terraform.State) error {
+						rendered := fake.snapshot(fakeFleetTargetKey).GetValuesYaml()
+						if !strings.Contains(rendered, "mode: own") {
+							return fmt.Errorf("expected settings.mode restored to own:\n%s", rendered)
+						}
+						return nil
+					},
+				),
+			},
+		},
+	})
+}
+
+func TestDeploymentValuesEdits_DescendantUnderRemoveAndReset(t *testing.T) {
+	fake, factories := newFleetTestServer(t)
+	removeSettings := fleetRemove("settings")
+	resetSettings := fleetReset("settings")
+	keepReplicas := fleetSet("20", "replicas")
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{Config: editValuesConfig(removeSettings, keepReplicas)},
+			{
+				PreConfig: func() { editFakeFleetOutOfBand(t, fake, fleetSet("console", "settings", "mode")) },
+				Config:    editValuesConfig(removeSettings, keepReplicas),
+				PlanOnly:  true, ExpectNonEmptyPlan: true,
+			},
+			{
+				Config: editValuesConfig(removeSettings, keepReplicas),
+				Check:  checkFleetEditWrite(fake, 2, 3, removeSettings),
+			},
+			{
+				Config: editValuesConfig(resetSettings, keepReplicas),
+				Check:  checkFleetEditWrite(fake, 3, 4, resetSettings),
+			},
+			{
+				// RESET is exact-path only, so a descendant edit under settings must not report drift.
+				PreConfig: func() { editFakeFleetOutOfBand(t, fake, fleetSet("console", "settings", "mode")) },
+				Config:    editValuesConfig(resetSettings, keepReplicas),
+				PlanOnly:  true,
+			},
+		},
+	})
+}
+
+func TestDeploymentValuesEdits_EntitlementResetOnlyAndFailedRenderRepair(t *testing.T) {
+	fake, factories := newFleetTestServer(t)
+	removeFeature := fleetRemove("feature")
+	setReplicas := fleetSet("20", "replicas")
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{Config: editValuesConfig(removeFeature, setReplicas)},
+			{
+				PreConfig: func() {
+					fake.changeTarget(t, fakeFleetTargetKey, func(target *fakeFleetTarget) {
+						target.entitlementError = "custom_cloud_configuration entitlement is required"
+					})
+				},
+				// Removing setReplicas sends only RESET replicas; unchanged REMOVE feature is not re-sent.
+				Config: editValuesConfig(removeFeature),
+				Check:  checkFleetEditWrite(fake, 2, 2, fleetReset("replicas")),
+			},
+			{
+				// Attempting to add a new SET still fails with PermissionDenied.
+				Config:      editValuesConfig(removeFeature, fleetSet("30", "replicas")),
+				ExpectError: regexp.MustCompile("Fleet deployment values access denied"),
+			},
+			{
+				// Failed-render RESET-only repair succeeds while an unchanged REMOVE remains managed.
+				PreConfig: func() {
+					fake.changeTarget(t, fakeFleetTargetKey, func(target *fakeFleetTarget) {
+						target.entitlementError = ""
+					})
+					editFakeFleetOutOfBand(t, fake, fleetSet("99", "broken"))
+					injectFleetRenderFailure(t, fake)
+					editFakeFleetOutOfBand(t, fake, fleetSet("100", "broken"))
+					fake.changeTarget(t, fakeFleetTargetKey, func(target *fakeFleetTarget) {
+						target.entitlementError = "custom_cloud_configuration entitlement is required"
+					})
+				},
+				Config: editValuesConfig(removeFeature, fleetReset("broken")),
+				Check: resource.ComposeTestCheckFunc(
+					checkFleetEditWrite(fake, 4, 5, fleetReset("broken")),
+					resource.TestCheckResourceAttr(fleetValuesAddress, "values_render_state", "SUCCESS"),
+				),
+			},
+		},
+	})
+}
+
+func TestDeploymentValuesEdits_MapsListsAndOpTransitions(t *testing.T) {
+	fake, factories := newFleetTestServer(t)
+	mapSet := fleetSet("{a: 1, b: [true, null]}", "complex")
+	mapSetEquiv := fleetSet("b:\n  - TRUE\n  - ~\na: 0x1\n", "complex")
+	listSet := fleetSet("[one, two]", "items")
+	listSetUpdated := fleetSet("[one, three]", "items")
+	removeFeature := fleetRemove("feature")
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{
+				Config: editValuesConfig(mapSet, listSet, removeFeature),
+				Check: func(*terraform.State) error {
+					rendered := fake.snapshot(fakeFleetTargetKey).GetValuesYaml()
+					for _, want := range []string{"complex:", "a: 1", "items:", "- one", "- two"} {
+						if !strings.Contains(rendered, want) {
+							return fmt.Errorf("rendered values missing %q:\n%s", want, rendered)
+						}
+					}
+					return nil
+				},
+			},
+			{Config: editValuesConfig(mapSetEquiv, listSet, removeFeature), PlanOnly: true},
+			{
+				Config: editValuesConfig(mapSetEquiv, listSetUpdated, removeFeature),
+				Check:  checkFleetEditWrite(fake, 2, 2, fleetSet("- one\n- three\n", "items")),
+			},
+			{
+				// Out-of-band SET -> REMOVE and REMOVE -> SET transitions must drift and reconcile.
+				PreConfig: func() {
+					editFakeFleetOutOfBand(t, fake, fleetRemove("items"), fleetSet("false", "feature"))
+				},
+				Config:   editValuesConfig(mapSetEquiv, listSetUpdated, removeFeature),
+				PlanOnly: true, ExpectNonEmptyPlan: true,
+			},
+			{
+				Config: editValuesConfig(mapSetEquiv, listSetUpdated, removeFeature),
+				Check:  checkFleetEditWrite(fake, 3, 4, fleetSet("- one\n- three\n", "items"), removeFeature),
+			},
+		},
+	})
 }

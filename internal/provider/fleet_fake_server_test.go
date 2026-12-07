@@ -37,6 +37,7 @@ type fakeFleetTarget struct {
 
 	embeddedTemplates bool
 	permissionError   string
+	entitlementError  string
 	beforeUpdate      func(*fakeFleetTarget)
 	nextUpdateError   error
 	nextRenderFailure *fleet.ValuesRenderStatus
@@ -162,6 +163,9 @@ func (target *fakeFleetTarget) updateDocument(prior *fleet.DeploymentRevision, v
 	if err != nil {
 		return nil, err
 	}
+	if target.entitlementError != "" && len(changes) != 0 {
+		return nil, status.Error(codes.PermissionDenied, target.entitlementError)
+	}
 	return target.composeRevision(prior, changes, nil, proto.String(raw))
 }
 
@@ -169,6 +173,9 @@ func (target *fakeFleetTarget) updateEdits(prior *fleet.DeploymentRevision, edit
 	changes, resets, err := validateFakeFleetEdits(edits)
 	if err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	if target.entitlementError != "" && fakeFleetChangingEdits(prior, changes) {
+		return nil, status.Error(codes.PermissionDenied, target.entitlementError)
 	}
 	return target.composeRevision(prior, changes, resets, nil)
 }

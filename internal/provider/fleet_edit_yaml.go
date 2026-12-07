@@ -50,6 +50,16 @@ type fleetEditValueYAML struct {
 	basetypes.StringValue
 }
 
+func (v fleetEditValueYAML) String() string {
+	if v.IsNull() {
+		return "<null>"
+	}
+	if v.IsUnknown() {
+		return "<unknown>"
+	}
+	return "<sensitive>"
+}
+
 func (fleetEditValueYAML) Type(context.Context) attr.Type {
 	return fleetEditValueYAMLType{}
 }
@@ -92,12 +102,16 @@ func canonicalFleetEditYAML(raw string) (string, error) {
 	if err != nil {
 		return "", errors.New("could not encode Fleet edit value")
 	}
-	value := strings.TrimSuffix(string(encoded), "\n")
-	if strings.Contains(value, "\n") {
+	wire := strings.TrimSuffix(string(encoded), "\n")
+	if strings.Contains(wire, "\n") {
 		// A block scalar at the end of the value can include the final newline.
-		return string(encoded), nil
+		wire = string(encoded)
 	}
-	return value, nil
+	roundTrip, err := parseFleetEditYAML(wire)
+	if err != nil || !bytes.Equal(fleetEditNodeJSON(node), fleetEditNodeJSON(roundTrip)) {
+		return "", errors.New("edit value contains strings that cannot be round-tripped in Fleet canonical YAML")
+	}
+	return wire, nil
 }
 
 func equalFleetEditValues(left, right string) bool {

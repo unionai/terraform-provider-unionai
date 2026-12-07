@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-framework/types/basetypes"
 	"github.com/unionai/cloud/gen/pb-go/fleet"
+	"gopkg.in/yaml.v3"
 )
 
 const fleetManagedEditsKey = "managed_edits"
@@ -160,18 +162,142 @@ func decodeFleetManagedEdits(raw []byte, diags *diag.Diagnostics) []fleetManaged
 	return managed
 }
 
-func appendFleetEditResets(edits []*fleet.ValuesEdit, managed []fleetManagedEdit) []*fleet.ValuesEdit {
-	paths := make(map[string]struct{}, len(edits))
-	for _, edit := range edits {
-		paths[formatFleetEditPath(edit.GetPath())] = struct{}{}
-	}
-	for _, prior := range managed {
-		_, planned := paths[formatFleetEditPath(prior.Path)]
-		if !planned && (prior.Op == fleet.ValuesEditOp_VALUES_EDIT_OP_SET || prior.Op == fleet.ValuesEditOp_VALUES_EDIT_OP_REMOVE) {
-			edits = append(edits, &fleet.ValuesEdit{Path: prior.Path, Op: fleet.ValuesEditOp_VALUES_EDIT_OP_RESET})
+func fleetEditsFromState(ctx context.Context, list types.List, diags *diag.Diagnostics) []*fleet.ValuesEdit {
+	elements := list.Elements()
+	edits := make([]*fleet.ValuesEdit, 0, len(elements))
+	for _, element := range elements {
+		if element.IsNull() || element.IsUnknown() {
+			continue
 		}
+		var edit deploymentValuesEdit
+		blockDiags := element.(types.Object).As(ctx, &edit, basetypes.ObjectAsOptions{})
+		diags.Append(blockDiags...)
+		if blockDiags.HasError() {
+			continue
+		}
+		var segments []string
+		diags.Append(edit.Path.ElementsAs(ctx, &segments, false)...)
+		wire := &fleet.ValuesEdit{
+			Op:   fleetEditOp(edit.Op.ValueString()),
+			Path: segments,
+		}
+		if wire.Op == fleet.ValuesEditOp_VALUES_EDIT_OP_SET && !edit.ValueYAML.IsNull() && !edit.ValueYAML.IsUnknown() {
+			wire.ValueYaml = edit.ValueYAML.ValueString()
+		}
+		edits = append(edits, wire)
 	}
 	return edits
+}
+
+func changedFleetEdits(planned, prior []*fleet.ValuesEdit) []*fleet.ValuesEdit {
+	priorByPath := make(map[string]*fleet.ValuesEdit, len(prior))
+	for _, edit := range prior {
+		priorByPath[formatFleetEditPath(edit.GetPath())] = edit
+	}
+	changed := make([]*fleet.ValuesEdit, 0, len(planned))
+	for _, edit := range planned {
+		prev := priorByPath[formatFleetEditPath(edit.GetPath())]
+		if prev == nil || prev.GetOp() != edit.GetOp() ||
+			(edit.GetOp() == fleet.ValuesEditOp_VALUES_EDIT_OP_SET && !equalFleetEditValues(prev.GetValueYaml(), edit.GetValueYaml())) {
+			changed = append(changed, edit)
+		}
+	}
+	return changed
+}
+
+func appendFleetEditResets(wireEdits, plannedEdits []*fleet.ValuesEdit, managed []fleetManagedEdit) []*fleet.ValuesEdit {
+	plannedPaths := make(map[string]struct{}, len(plannedEdits))
+	for _, edit := range plannedEdits {
+		plannedPaths[formatFleetEditPath(edit.GetPath())] = struct{}{}
+	}
+	for _, prior := range managed {
+		_, planned := plannedPaths[formatFleetEditPath(prior.Path)]
+		if !planned && (prior.Op == fleet.ValuesEditOp_VALUES_EDIT_OP_SET || prior.Op == fleet.ValuesEditOp_VALUES_EDIT_OP_REMOVE) {
+			wireEdits = append(wireEdits, &fleet.ValuesEdit{Path: prior.Path, Op: fleet.ValuesEditOp_VALUES_EDIT_OP_RESET})
+		}
+	}
+	return wireEdits
+}
+
+func planFleetEditBatch(planned, prior []*fleet.ValuesEdit, managed []fleetManagedEdit, renderState string) []*fleet.ValuesEdit {
+	wire := appendFleetEditResets(changedFleetEdits(planned, prior), planned, managed)
+	if len(wire) == 0 && renderState == "FAILURE" {
+		return planned
+	}
+	return wire
+}
+
+func descendantFleetEdits(prefix []string, retained []*fleet.ValuesEdit) []*fleet.ValuesEdit {
+	var descendants []*fleet.ValuesEdit
+	for _, edit := range retained {
+		editPath := edit.GetPath()
+		if len(editPath) > len(prefix) && slices.Equal(editPath[:len(prefix)], prefix) {
+			descendants = append(descendants, edit)
+		}
+	}
+	slices.SortFunc(descendants, func(left, right *fleet.ValuesEdit) int {
+		return slices.Compare(left.GetPath(), right.GetPath())
+	})
+	return descendants
+}
+
+func composeFleetEditMappingValue(baseYAML string, prefix []string, descendants []*fleet.ValuesEdit) (string, bool) {
+	root, err := parseFleetEditYAML(baseYAML)
+	if err != nil || root.Kind != yaml.MappingNode {
+		return "", false
+	}
+	for _, edit := range descendants {
+		if err := applyFleetEditToMapping(root, edit.GetPath()[len(prefix):], edit); err != nil {
+			return "", false
+		}
+	}
+	return string(fleetEditNodeJSON(root)), true
+}
+
+func applyFleetEditToMapping(mapping *yaml.Node, relPath []string, edit *fleet.ValuesEdit) error {
+	index, exists := fleetMappingIndex(mapping, relPath[0])
+	remove := edit.GetOp() == fleet.ValuesEditOp_VALUES_EDIT_OP_REMOVE
+	if len(relPath) == 1 {
+		switch {
+		case remove && exists:
+			mapping.Content = slices.Delete(mapping.Content, index, index+2)
+		case !remove:
+			value, err := parseFleetEditYAML(edit.GetValueYaml())
+			if err != nil {
+				return err
+			}
+			if exists {
+				mapping.Content[index+1] = value
+			} else {
+				mapping.Content = slices.Insert(mapping.Content, index, canonicalStringNode(relPath[0]), value)
+			}
+		}
+		return nil
+	}
+	if !exists {
+		if remove {
+			return nil
+		}
+		child := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+		mapping.Content = slices.Insert(mapping.Content, index, canonicalStringNode(relPath[0]), child)
+	}
+	child := mapping.Content[index+1]
+	if child.Kind == yaml.MappingNode {
+		return applyFleetEditToMapping(child, relPath[1:], edit)
+	}
+	if remove {
+		return nil
+	}
+	return errors.New("cannot compose descendant edit through a non-mapping value")
+}
+
+func fleetMappingIndex(mapping *yaml.Node, key string) (int, bool) {
+	for i := 0; i < len(mapping.Content); i += 2 {
+		if current := mapping.Content[i].Value; current >= key {
+			return i, current == key
+		}
+	}
+	return len(mapping.Content), false
 }
 
 func reconcileFleetEditState(ctx context.Context, managed []fleetManagedEdit, retained []*fleet.ValuesEdit, diags *diag.Diagnostics) types.List {
@@ -182,11 +308,24 @@ func reconcileFleetEditState(ctx context.Context, managed []fleetManagedEdit, re
 	visible := make([]attr.Value, 0, len(managed))
 	for _, prior := range managed {
 		edit := byPath[formatFleetEditPath(prior.Path)]
-		if edit == nil {
+		descendants := descendantFleetEdits(prior.Path, retained)
+		switch {
+		case edit == nil:
 			if prior.Op != fleet.ValuesEditOp_VALUES_EDIT_OP_RESET {
 				continue
 			}
 			edit = &fleet.ValuesEdit{Path: prior.Path, Op: prior.Op}
+		case prior.Op == fleet.ValuesEditOp_VALUES_EDIT_OP_REMOVE && len(descendants) != 0:
+			continue
+		case prior.Op == fleet.ValuesEditOp_VALUES_EDIT_OP_SET && len(descendants) != 0:
+			if edit.GetOp() != fleet.ValuesEditOp_VALUES_EDIT_OP_SET {
+				continue
+			}
+			composed, ok := composeFleetEditMappingValue(edit.GetValueYaml(), prior.Path, descendants)
+			if !ok {
+				continue
+			}
+			edit = &fleet.ValuesEdit{Path: edit.GetPath(), Op: edit.GetOp(), ValueYaml: composed}
 		}
 		segments, pathDiags := types.ListValueFrom(ctx, types.StringType, edit.GetPath())
 		diags.Append(pathDiags...)

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/unionai/cloud/gen/pb-go/fleet"
 	"google.golang.org/protobuf/proto"
@@ -90,6 +91,9 @@ func diffFakeFleetMappings(path []string, left, right *yaml.Node) ([]*fleet.Valu
 }
 
 func validateFakeFleetEdits(edits []*fleet.ValuesEdit) ([]*fleet.ValuesEdit, [][]string, error) {
+	if len(edits) == 0 {
+		return nil, nil, errors.New("edits must contain at least one edit")
+	}
 	seen := make(map[string]struct{}, len(edits))
 	var changes []*fleet.ValuesEdit
 	var resets [][]string
@@ -105,11 +109,11 @@ func validateFakeFleetEdits(edits []*fleet.ValuesEdit) ([]*fleet.ValuesEdit, [][
 		seen[key] = struct{}{}
 		switch edit.GetOp() {
 		case fleet.ValuesEditOp_VALUES_EDIT_OP_SET:
-			value, err := canonicalFleetEditYAML(edit.GetValueYaml())
+			node, err := parseFleetEditYAML(edit.GetValueYaml())
 			if err != nil {
 				return nil, nil, fmt.Errorf("edit at %s: %w", key, err)
 			}
-			changes = append(changes, &fleet.ValuesEdit{Op: edit.GetOp(), Path: path, ValueYaml: value})
+			changes = append(changes, &fleet.ValuesEdit{Op: edit.GetOp(), Path: path, ValueYaml: encodeFakeFleetEditValue(node)})
 		case fleet.ValuesEditOp_VALUES_EDIT_OP_REMOVE, fleet.ValuesEditOp_VALUES_EDIT_OP_RESET:
 			if edit.GetValueYaml() != "" {
 				return nil, nil, fmt.Errorf("edit at %s: only SET carries a value", key)
@@ -124,6 +128,60 @@ func validateFakeFleetEdits(edits []*fleet.ValuesEdit) ([]*fleet.ValuesEdit, [][
 		}
 	}
 	return changes, resets, nil
+}
+
+func encodeFakeFleetEditValue(node *yaml.Node) string {
+	want := fleetEditNodeJSON(node)
+	encoded, err := yaml.Marshal(node)
+	if err == nil {
+		candidate := strings.TrimSuffix(string(encoded), "\n")
+		if strings.Contains(candidate, "\n") {
+			candidate = string(encoded)
+		}
+		if parsed, err := parseFleetEditYAML(candidate); err == nil && bytes.Equal(want, fleetEditNodeJSON(parsed)) {
+			return candidate
+		}
+	}
+	return string(want)
+}
+
+func fakeFleetChangingEdits(prior *fleet.DeploymentRevision, changes []*fleet.ValuesEdit) bool {
+	if len(changes) == 0 {
+		return false
+	}
+	if prior.GetValuesYaml() == "" {
+		return true
+	}
+	root, err := canonicalRoot([]byte(prior.GetValuesYaml()))
+	if err != nil {
+		return true
+	}
+	for _, edit := range changes {
+		if edit.GetOp() != fleet.ValuesEditOp_VALUES_EDIT_OP_SET {
+			return true
+		}
+		current, found := fakeFleetValueAt(root, edit.GetPath())
+		node, err := parseFleetEditYAML(edit.GetValueYaml())
+		if !found || err != nil || !bytes.Equal(fleetEditNodeJSON(current), fleetEditNodeJSON(node)) {
+			return true
+		}
+	}
+	return false
+}
+
+func fakeFleetValueAt(mapping *yaml.Node, path []string) (*yaml.Node, bool) {
+	node := mapping
+	for _, segment := range path {
+		if node.Kind != yaml.MappingNode {
+			return nil, false
+		}
+		index, found := fakeFleetMappingIndex(node, segment)
+		if !found {
+			return nil, false
+		}
+		node = node.Content[index+1]
+	}
+	return node, len(path) > 0
 }
 
 func mergeFakeFleetEdits(prior, changes []*fleet.ValuesEdit, resets [][]string) []*fleet.ValuesEdit {

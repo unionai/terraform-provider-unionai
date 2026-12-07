@@ -195,16 +195,27 @@ func (r *deploymentValuesResource) ModifyPlan(ctx context.Context, req resource.
 	sameConfig := plan.Org.Equal(state.Org) && plan.Cluster.Equal(state.Cluster) &&
 		sameFleetValuesView(plan.View, state.View) && plan.ValuesYAML.Equal(state.ValuesYAML) && plan.Edits.Equal(state.Edits)
 	ownershipChanged := false
-	if sameConfig && len(plan.Edits.Elements()) != 0 {
-		raw, diags := req.Private.GetKey(ctx, fleetManagedEditsKey)
-		resp.Diagnostics.Append(diags...)
-		edits := fleetEditsFromConfig(ctx, plan.Edits, &resp.Diagnostics)
-		ownershipChanged = !bytes.Equal(raw, encodeFleetManagedEdits(edits))
+	localOnlyEdits := false
+	if len(plan.Edits.Elements()) != 0 {
+		editsVal, err := plan.Edits.ToTerraformValue(ctx)
+		if err == nil && editsVal.IsFullyKnown() {
+			raw, diags := req.Private.GetKey(ctx, fleetManagedEditsKey)
+			resp.Diagnostics.Append(diags...)
+			planned := fleetEditsFromConfig(ctx, plan.Edits, &resp.Diagnostics)
+			if sameConfig {
+				ownershipChanged = !bytes.Equal(raw, encodeFleetManagedEdits(planned))
+			} else if plan.Org.Equal(state.Org) && plan.Cluster.Equal(state.Cluster) && state.ValuesRenderState.ValueString() != "FAILURE" {
+				managed := decodeFleetManagedEdits(raw, &resp.Diagnostics)
+				prior := fleetEditsFromState(ctx, state.Edits, &resp.Diagnostics)
+				localOnlyEdits = !resp.Diagnostics.HasError() &&
+					len(planFleetEditBatch(planned, prior, managed, state.ValuesRenderState.ValueString())) == 0
+			}
+		}
 	}
 	switch {
 	case state.ValuesRenderState.ValueString() == "FAILURE" || ownershipChanged:
 		plan.deploymentValuesRevisionMetadata = unknownDeploymentValuesRevision()
-	case sameConfig:
+	case sameConfig || localOnlyEdits:
 		plan.deploymentValuesRevisionMetadata = state.deploymentValuesRevisionMetadata
 	}
 	resp.Diagnostics.Append(resp.Plan.Set(ctx, &plan)...)
@@ -354,8 +365,20 @@ func (r *deploymentValuesResource) Update(ctx context.Context, req resource.Upda
 	var nextManaged []byte
 	if edits := update.GetEdits(); edits != nil {
 		managed := decodeFleetManagedEdits(rawManaged, &resp.Diagnostics)
-		nextManaged = encodeFleetManagedEdits(edits.GetEdits())
-		edits.Edits = appendFleetEditResets(edits.GetEdits(), managed)
+		planned := edits.GetEdits()
+		nextManaged = encodeFleetManagedEdits(planned)
+		prior := fleetEditsFromState(ctx, state.Edits, &resp.Diagnostics)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+		wire := planFleetEditBatch(planned, prior, managed, state.ValuesRenderState.ValueString())
+		if len(wire) == 0 {
+			plan.deploymentValuesRevisionMetadata = state.deploymentValuesRevisionMetadata
+			resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
+			resp.Diagnostics.Append(resp.Private.SetKey(ctx, fleetManagedEditsKey, nextManaged)...)
+			return
+		}
+		edits.Edits = wire
 	}
 	if resp.Diagnostics.HasError() {
 		return
