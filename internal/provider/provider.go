@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"os"
 	"slices"
+	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
@@ -49,7 +50,7 @@ func (c *providerContext) checkOrgAllowed(org string) diag.Diagnostics {
 	}
 	diags.AddError(
 		"Union.ai org is not allowed",
-		"Union.ai org "+org+" is not allowed. Please add it to allowed_orgs attribute.",
+		"Union.ai org "+org+" is not allowed. Please add it to allowed_orgs or UNIONAI_ALLOWED_ORGS.",
 	)
 	return diags
 }
@@ -127,15 +128,33 @@ func (p *UnionaiProvider) Configure(ctx context.Context, req provider.ConfigureR
 		org:         apiTokenConfig.Org,
 		host:        apiTokenConfig.Host,
 		assignments: newIdentityAssignmentCache(),
-	}
-	for _, org := range data.AllowedOrgs.Elements() {
-		client.allowedOrgs = append(client.allowedOrgs, org.(types.String).ValueString())
+		allowedOrgs: resolveAllowedOrgs(data.AllowedOrgs, os.Getenv("UNIONAI_ALLOWED_ORGS")),
 	}
 	resp.DataSourceData = client
 	resp.ResourceData = client
 
 	// Check if our org is allowed
 	resp.Diagnostics.Append(client.checkOrgAllowed(client.org)...)
+}
+
+func resolveAllowedOrgs(configured types.Set, env string) []string {
+	if !configured.IsNull() {
+		orgs := make([]string, 0, len(configured.Elements()))
+		for _, org := range configured.Elements() {
+			orgs = append(orgs, org.(types.String).ValueString())
+		}
+		return orgs
+	}
+	if env == "" {
+		return nil
+	}
+	var orgs []string
+	for _, part := range strings.Split(env, ",") {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			orgs = append(orgs, trimmed)
+		}
+	}
+	return orgs
 }
 
 func (p *UnionaiProvider) Resources(ctx context.Context) []func() resource.Resource {
