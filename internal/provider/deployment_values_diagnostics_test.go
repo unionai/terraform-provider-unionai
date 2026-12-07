@@ -283,6 +283,12 @@ func TestDeploymentValuesResource_ErrorMappingAndMetadata(t *testing.T) {
 			target.embeddedTemplates = false
 			target.nextUpdateError = status.Error(codes.InvalidArgument, "chart union 1.2.3: invalid setting at replicas")
 		}},
+		{"prod", "Fleet deployment values precondition failed", "chart union 1.2.3 has no published values snapshot", func(target *fakeFleetTarget) {
+			target.nextUpdateError = status.Error(codes.FailedPrecondition, "chart union 1.2.3 has no published values snapshot")
+		}},
+		{"prod", "Fleet deployment values service unavailable", "values validation could not run; retry", func(target *fakeFleetTarget) {
+			target.nextUpdateError = status.Error(codes.Unavailable, "values validation could not run; retry")
+		}},
 	}
 	for _, test := range cases {
 		t.Run(test.diagnostic, func(t *testing.T) {

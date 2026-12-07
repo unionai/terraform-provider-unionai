@@ -39,6 +39,13 @@ func protoFleetValuesView(view types.String) fleet.ValuesView {
 	return fleet.ValuesView_VALUES_VIEW_FLEET_VALUES
 }
 
+func sameFleetValuesView(left, right types.String) bool {
+	if left.IsUnknown() || right.IsUnknown() {
+		return false
+	}
+	return protoFleetValuesView(left) == protoFleetValuesView(right)
+}
+
 type deploymentValuesRevisionMetadata struct {
 	Revision               types.Int64  `tfsdk:"revision"`
 	RevisionState          types.String `tfsdk:"revision_state"`
@@ -204,6 +211,16 @@ func fleetDeploymentValuesError(action string, cluster *common.ClusterIdentifier
 			return diag.NewErrorDiagnostic("Deployment values are not initialized", fmt.Sprintf("Wait for Fleet to initialize deployment values for %s, then re-plan.", deployment))
 		case strings.Contains(rpc.Message(), "no rendered values to compare"):
 			return diag.NewErrorDiagnostic("Fleet revision has no rendered values", rpc.Message()+". Use explicit Fleet values edits to recover the deployment, then refresh and re-plan.")
+		default:
+			if rpc.Message() != "" {
+				return diag.NewErrorDiagnostic("Fleet deployment values precondition failed",
+					fmt.Sprintf("Could not %s deployment values for %s: %s", action, deployment, rpc.Message()))
+			}
+		}
+	case codes.Unavailable:
+		if rpc.Message() != "" {
+			return diag.NewErrorDiagnostic("Fleet deployment values service unavailable",
+				fmt.Sprintf("Could not %s deployment values for %s: %s", action, deployment, rpc.Message()))
 		}
 	case codes.PermissionDenied:
 		return diag.NewErrorDiagnostic("Fleet deployment values access denied",

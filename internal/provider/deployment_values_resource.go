@@ -145,7 +145,7 @@ func (r *deploymentValuesResource) ModifyPlan(ctx context.Context, req resource.
 		return
 	}
 
-	if plan.View.Equal(state.View) && !plan.ValuesYAML.IsNull() && !plan.ValuesYAML.IsUnknown() &&
+	if sameFleetValuesView(plan.View, state.View) && !plan.ValuesYAML.IsNull() && !plan.ValuesYAML.IsUnknown() &&
 		!state.ValuesYAML.IsNull() && !state.ValuesYAML.IsUnknown() {
 		equal, diags := plan.ValuesYAML.StringSemanticEquals(ctx, state.ValuesYAML)
 		resp.Diagnostics.Append(diags...)
@@ -157,7 +157,7 @@ func (r *deploymentValuesResource) ModifyPlan(ctx context.Context, req resource.
 	switch {
 	case state.ValuesRenderState.ValueString() == "FAILURE":
 		plan.deploymentValuesRevisionMetadata = unknownDeploymentValuesRevision()
-	case plan.Org.Equal(state.Org) && plan.Cluster.Equal(state.Cluster) && plan.View.Equal(state.View) && plan.ValuesYAML.Equal(state.ValuesYAML):
+	case plan.Org.Equal(state.Org) && plan.Cluster.Equal(state.Cluster) && sameFleetValuesView(plan.View, state.View) && plan.ValuesYAML.Equal(state.ValuesYAML):
 		plan.deploymentValuesRevisionMetadata = state.deploymentValuesRevisionMetadata
 	}
 	resp.Diagnostics.Append(resp.Plan.Set(ctx, &plan)...)
@@ -267,6 +267,15 @@ func (r *deploymentValuesResource) Update(ctx context.Context, req resource.Upda
 	}
 	if state.Revision.ValueInt64() <= 0 {
 		resp.Diagnostics.AddError("Deployment revision missing from state", "Refresh the resource and re-plan before applying deployment values.")
+		return
+	}
+	if state.ValuesRenderState.ValueString() != "FAILURE" &&
+		plan.Org.Equal(state.Org) && plan.Cluster.Equal(state.Cluster) &&
+		!plan.View.Equal(state.View) && sameFleetValuesView(plan.View, state.View) &&
+		!plan.ValuesYAML.IsNull() && !state.ValuesYAML.IsNull() &&
+		equalFleetYAMLDocuments(plan.ValuesYAML.ValueString(), state.ValuesYAML.ValueString()) {
+		plan.deploymentValuesRevisionMetadata = state.deploymentValuesRevisionMetadata
+		resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 		return
 	}
 

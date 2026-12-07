@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 
 	"github.com/unionai/cloud/gen/pb-go/fleet"
 	"google.golang.org/protobuf/proto"
@@ -83,12 +82,8 @@ func diffFakeFleetMappings(path []string, left, right *yaml.Node) ([]*fleet.Valu
 				continue
 			}
 		}
-		raw, err := yaml.Marshal(value)
-		if err != nil {
-			return nil, err
-		}
 		changes = append(changes, &fleet.ValuesEdit{
-			Path: editPath, Op: fleet.ValuesEditOp_VALUES_EDIT_OP_SET, ValueYaml: strings.TrimSuffix(string(raw), "\n"),
+			Path: editPath, Op: fleet.ValuesEditOp_VALUES_EDIT_OP_SET, ValueYaml: string(fakeFleetNodeJSON(value)),
 		})
 	}
 	return changes, nil

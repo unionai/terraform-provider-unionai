@@ -300,6 +300,44 @@ func TestFleetYAMLDocumentSemanticEquals(t *testing.T) {
 	}
 }
 
+func TestFleetYAMLDocumentValueStringRedacts(t *testing.T) {
+	t.Parallel()
+
+	checkFleetYAMLEqual(t, "<null>", fleetYAMLDocumentValue{StringValue: basetypes.NewStringNull()}.String())
+	checkFleetYAMLEqual(t, "<unknown>", fleetYAMLDocumentValue{StringValue: basetypes.NewStringUnknown()}.String())
+	got := fleetYAMLDocumentValue{StringValue: basetypes.NewStringValue("secret: SENTINEL_SECRET\n")}.String()
+	checkFleetYAMLEqual(t, "<sensitive>", got)
+	checkFleetYAMLDoesNotContain(t, got, "SENTINEL_SECRET")
+}
+
+func TestFleetYAMLCanonicalizeRejectsNonRoundTrippableAndControlChars(t *testing.T) {
+	t.Parallel()
+
+	cases := map[string]string{
+		"newline only":           "a: \"\\n\"\n",
+		"leading empty line":     "a: \"\\nSENTINEL_SECRET\"\n",
+		"leading tab multiline":  "a: \"\\tSENTINEL_SECRET\\nline2\"\n",
+		"merge key string value": "a: \"<<\"\n",
+		"NEL in value":           "a: \"SENTINEL_SECRET\\u0085\"\n",
+		"NEL escape in value":    "a: \"SENTINEL_SECRET\\N\"\n",
+		"DEL in value":           "a: \"SENTINEL_SECRET\\x7f\"\n",
+		"C1 in value":            "a: \"SENTINEL_SECRET\\u0080\"\n",
+		"C1 high in value":       "a: \"SENTINEL_SECRET\\u009f\"\n",
+		"U+FFFE in value":        "a: \"SENTINEL_SECRET\\ufffe\"\n",
+		"U+FFFF in value":        "a: \"SENTINEL_SECRET\\uffff\"\n",
+		"NEL in key":             "\"SENTINEL_SECRET\\u0085\": 1\n",
+		"DEL in key":             "\"SENTINEL_SECRET\\x7f\": 1\n",
+	}
+	for name, input := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, err := canonicalizeValuesDocument([]byte(input))
+			checkFleetYAMLError(t, err)
+			checkFleetYAMLDoesNotContain(t, err.Error(), "SENTINEL_SECRET")
+		})
+	}
+}
+
 func checkFleetYAMLNoError(t *testing.T, err error) {
 	t.Helper()
 	if err != nil {

@@ -3,6 +3,8 @@ package provider
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -389,6 +391,8 @@ resource "terraform_data" "bad" {
 		{"anchor", fleetValuesConfig("prod", "", "", "x: &value 1"), "YAML anchors and aliases"},
 		{"timestamp", fleetValuesConfig("prod", "", "", "x: 2001-12-14"), "quote the value to preserve it"},
 		{"view", fleetValuesConfig("prod", "", "SOMETHING_ELSE", fakeFleetBaseYAML), "FLEET_VALUES"},
+		{"non-idempotent newline", fleetValuesConfig("prod", "", "", "a: \"\\n\"\n"), "round-tripped"},
+		{"control character", fleetValuesConfig("prod", "", "", "a: \"ok\\u0085\"\n"), "unsupported control"},
 		{"unknown until apply", inputFromResource, "non-empty mapping"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -416,5 +420,86 @@ func TestDeploymentValuesResource_DisallowedOrg(t *testing.T) {
 	reads, writes := fake.requests()
 	if len(reads)+len(writes) != 0 {
 		t.Fatal("disallowed organization reached Fleet")
+	}
+}
+
+func TestDeploymentValuesResource_TraceLogRedactsYAML(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "terraform-trace.log")
+	t.Setenv("TF_LOG_SDK_FRAMEWORK", "TRACE")
+	t.Setenv("TF_LOG_PATH", logPath)
+
+	_, factories := newFleetTestServer(t)
+	initial := "feature: true\nreplicas: 20\nsecret: SENTINEL_SECRET\nsettings:\n  mode: null\n"
+	reordered := "settings: {mode: ~}\nsecret: SENTINEL_SECRET\nreplicas: 0x14\nfeature: TRUE\n"
+	updated := "feature: true\nreplicas: 24\nsecret: SENTINEL_SECRET\nsettings:\n  mode: null\n"
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{Config: fleetValuesConfig("prod", "", "", initial)},
+			{Config: fleetValuesConfig("prod", "", "", reordered), PlanOnly: true},
+			{Config: fleetValuesConfig("prod", "", "", updated)},
+		},
+	})
+
+	data, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatalf("read trace log: %v", err)
+	}
+	logs := string(data)
+	if !strings.Contains(logs, "Calling provider defined type-based SemanticEquals") {
+		t.Fatal("expected framework TRACE logs to include SemanticEquals calls")
+	}
+	if !strings.Contains(logs, "tf_value_type=<sensitive>") {
+		t.Fatal("expected framework TRACE logs to redact values_yaml as <sensitive>")
+	}
+	if strings.Contains(logs, "SENTINEL_SECRET") {
+		t.Fatal("Terraform provider TRACE log exposed sensitive values_yaml")
+	}
+}
+
+func TestDeploymentValuesResource_ImportWithExplicitDefaultView(t *testing.T) {
+	fake, factories := newFleetTestServer(t)
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{
+				Config:             fleetValuesConfig("prod", "", fleetValuesView, fakeFleetBaseYAML),
+				ResourceName:       fleetValuesAddress,
+				ImportState:        true,
+				ImportStateId:      fakeFleetTargetKey,
+				ImportStatePersist: true,
+			},
+			{
+				Config: fleetValuesConfig("prod", "", fleetValuesView, "# equivalent formatting\n"+fakeFleetBaseYAML),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr(fleetValuesAddress, "view", fleetValuesView),
+					resource.TestCheckResourceAttr(fleetValuesAddress, "revision", "1"),
+					func(*terraform.State) error {
+						_, writes := fake.requests()
+						if len(writes) != 0 {
+							return fmt.Errorf("changing view from null to FLEET_VALUES sent %d writes, want 0", len(writes))
+						}
+						return nil
+					},
+				),
+			},
+		},
+	})
+}
+
+func TestFakeFleetValues_PreservesTrailingNewline(t *testing.T) {
+	base := mustFleetDocument(t, fakeFleetBaseYAML)
+	submitted := mustFleetDocument(t, fakeFleetBaseYAML+"script: \"a\\n\"\n")
+	edits, err := diffFakeFleetDocuments(base, submitted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rendered, err := applyFakeFleetEdits(base, edits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(rendered.YAML) != string(submitted.YAML) {
+		t.Fatalf("fake document diff lost trailing newline:\ngot:\n%s\nwant:\n%s", rendered.YAML, submitted.YAML)
 	}
 }

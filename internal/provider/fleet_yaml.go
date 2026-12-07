@@ -54,6 +54,16 @@ type fleetYAMLDocumentValue struct {
 	basetypes.StringValue
 }
 
+func (v fleetYAMLDocumentValue) String() string {
+	if v.IsNull() {
+		return "<null>"
+	}
+	if v.IsUnknown() {
+		return "<unknown>"
+	}
+	return "<sensitive>"
+}
+
 func (v fleetYAMLDocumentValue) Type(context.Context) attr.Type {
 	return fleetYAMLDocumentType{}
 }
@@ -102,6 +112,18 @@ type fleetYAMLDocument struct {
 // form. The accepted value domain is deliberately the same as JSON: mappings
 // with string keys, lists, strings, booleans, finite numbers, and null.
 func canonicalizeValuesDocument(raw []byte) (fleetYAMLDocument, error) {
+	first, err := canonicalizeValuesDocumentOnce(raw)
+	if err != nil {
+		return fleetYAMLDocument{}, err
+	}
+	second, err := canonicalizeValuesDocumentOnce(first.YAML)
+	if err != nil || !bytes.Equal(first.YAML, second.YAML) {
+		return fleetYAMLDocument{}, errors.New("values document contains strings that cannot be round-tripped in Fleet canonical YAML")
+	}
+	return first, nil
+}
+
+func canonicalizeValuesDocumentOnce(raw []byte) (fleetYAMLDocument, error) {
 	root, err := canonicalRoot(raw)
 	if err != nil {
 		return fleetYAMLDocument{}, err
@@ -216,6 +238,9 @@ func canonicalMapping(node *yaml.Node) (*yaml.Node, error) {
 		if key.Anchor != "" || key.Alias != nil {
 			return nil, nodeError("YAML anchors and aliases are not supported", key)
 		}
+		if err := validateFleetString(key.Value, key); err != nil {
+			return nil, err
+		}
 		if _, found := seen[key.Value]; found {
 			return nil, nodeError("duplicate mapping keys are not supported", key)
 		}
@@ -246,6 +271,9 @@ func canonicalScalar(node *yaml.Node) (*yaml.Node, error) {
 	result := &yaml.Node{Kind: yaml.ScalarNode, Tag: node.Tag}
 	switch node.Tag {
 	case "!!str":
+		if err := validateFleetString(node.Value, node); err != nil {
+			return nil, err
+		}
 		return canonicalStringNode(node.Value), nil
 	case "!!bool":
 		var value bool
@@ -294,6 +322,15 @@ func canonicalScalar(node *yaml.Node) (*yaml.Node, error) {
 		return nil, nodeError("custom YAML tags and non-JSON scalar types are not supported", node)
 	}
 	return result, nil
+}
+
+func validateFleetString(value string, node *yaml.Node) error {
+	for _, r := range value {
+		if r == 0x7F || (r >= 0x80 && r <= 0x9F) || r == 0xFFFE || r == 0xFFFF {
+			return nodeError("unsupported control or non-character in string", node)
+		}
+	}
+	return nil
 }
 
 func canonicalStringNode(value string) *yaml.Node {
