@@ -3,7 +3,9 @@ package provider
 import (
 	"context"
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -57,10 +59,11 @@ type taintModel struct {
 }
 
 type acceleratorModel struct {
-	Device        types.String `tfsdk:"device"`
-	Manufacturer  types.String `tfsdk:"manufacturer"`
-	Count         types.Int64  `tfsdk:"count"`
-	PartitionSize types.String `tfsdk:"partition_size"`
+	Device            types.String `tfsdk:"device"`
+	Manufacturer      types.String `tfsdk:"manufacturer"`
+	Count             types.Int64  `tfsdk:"count"`
+	PartitionSize     types.String `tfsdk:"partition_size"`
+	PartitionStrategy types.String `tfsdk:"partition_strategy"`
 }
 
 var taintAttrTypes = map[string]attr.Type{
@@ -69,11 +72,20 @@ var taintAttrTypes = map[string]attr.Type{
 	"effect": types.StringType,
 }
 
+const partitionStrategyDescription = "How accelerator partitions are advertised. `PARTITION_STRATEGY_NONE` advertises whole devices, `PARTITION_STRATEGY_SINGLE` advertises one partition profile per node under the vendor resource name, and `PARTITION_STRATEGY_MIXED` advertises each profile under its own resource name."
+
+var partitionStrategies = map[string]cluster.PartitionStrategy{
+	"PARTITION_STRATEGY_NONE":   cluster.PartitionStrategy_PARTITION_STRATEGY_NONE,
+	"PARTITION_STRATEGY_SINGLE": cluster.PartitionStrategy_PARTITION_STRATEGY_SINGLE,
+	"PARTITION_STRATEGY_MIXED":  cluster.PartitionStrategy_PARTITION_STRATEGY_MIXED,
+}
+
 var acceleratorAttrTypes = map[string]attr.Type{
-	"device":         types.StringType,
-	"manufacturer":   types.StringType,
-	"count":          types.Int64Type,
-	"partition_size": types.StringType,
+	"device":             types.StringType,
+	"manufacturer":       types.StringType,
+	"count":              types.Int64Type,
+	"partition_size":     types.StringType,
+	"partition_strategy": types.StringType,
 }
 
 var nodeGroupAttrTypes = map[string]attr.Type{
@@ -137,6 +149,18 @@ func architectureToString(architecture cluster.NodeArchitecture) (string, bool) 
 		return "", false
 	}
 	return strings.TrimPrefix(name, architecturePrefix), true
+}
+
+func partitionStrategyToString(strategy cluster.PartitionStrategy) (string, bool) {
+	name := cluster.PartitionStrategy_name[int32(strategy)]
+	_, ok := partitionStrategies[name]
+	return name, ok
+}
+
+func invalidPartitionStrategy(groupName, strategy string) diag.Diagnostic {
+	return diag.NewErrorDiagnostic("Invalid accelerator partition strategy",
+		fmt.Sprintf("Node group %q: partition_strategy must be one of %s, got %q.",
+			groupName, strings.Join(slices.Sorted(maps.Keys(partitionStrategies)), ", "), strategy))
 }
 
 func taintEffectFromString(text string) (cluster.TaintEffect, bool) {
@@ -286,11 +310,22 @@ func nodeGroupToModel(ctx context.Context, group *cluster.NodeGroup) (nodeGroupM
 		})
 	}
 	for _, accelerator := range group.GetAccelerators() {
+		strategy := types.StringNull()
+		value := accelerator.GetPartitionStrategy()
+		if value != cluster.PartitionStrategy_PARTITION_STRATEGY_UNKNOWN {
+			name, ok := partitionStrategyToString(value)
+			if ok {
+				strategy = types.StringValue(name)
+			} else {
+				unsupported("accelerator partition strategy", value)
+			}
+		}
 		model.Accelerators = append(model.Accelerators, acceleratorModel{
-			Device:        types.StringValue(accelerator.GetDevice()),
-			Manufacturer:  types.StringValue(accelerator.GetManufacturer()),
-			Count:         types.Int64Value(accelerator.GetCount()),
-			PartitionSize: types.StringValue(accelerator.GetPartitionSize()),
+			Device:            types.StringValue(accelerator.GetDevice()),
+			Manufacturer:      types.StringValue(accelerator.GetManufacturer()),
+			Count:             types.Int64Value(accelerator.GetCount()),
+			PartitionSize:     types.StringValue(accelerator.GetPartitionSize()),
+			PartitionStrategy: strategy,
 		})
 	}
 
@@ -444,11 +479,21 @@ func nodeGroupFromModel(ctx context.Context, model nodeGroupModel) (*cluster.Nod
 	}
 
 	for _, accelerator := range model.Accelerators {
+		var strategy *cluster.PartitionStrategy
+		if known(accelerator.PartitionStrategy) {
+			value, ok := partitionStrategies[accelerator.PartitionStrategy.ValueString()]
+			if !ok {
+				diags.Append(invalidPartitionStrategy(name, accelerator.PartitionStrategy.ValueString()))
+				continue
+			}
+			strategy = value.Enum()
+		}
 		group.Accelerators = append(group.Accelerators, &cluster.NodeGroupAccelerator{
-			Device:        accelerator.Device.ValueString(),
-			Manufacturer:  accelerator.Manufacturer.ValueString(),
-			Count:         accelerator.Count.ValueInt64(),
-			PartitionSize: accelerator.PartitionSize.ValueString(),
+			Device:            accelerator.Device.ValueString(),
+			Manufacturer:      accelerator.Manufacturer.ValueString(),
+			Count:             accelerator.Count.ValueInt64(),
+			PartitionSize:     accelerator.PartitionSize.ValueString(),
+			PartitionStrategy: strategy,
 		})
 	}
 
@@ -561,6 +606,11 @@ func validateNodeGroup(ctx context.Context, model nodeGroupModel) diag.Diagnosti
 	}
 
 	for _, accelerator := range model.Accelerators {
+		if known(accelerator.PartitionStrategy) {
+			if _, ok := partitionStrategies[accelerator.PartitionStrategy.ValueString()]; !ok {
+				diags.Append(invalidPartitionStrategy(name, accelerator.PartitionStrategy.ValueString()))
+			}
+		}
 		if known(accelerator.Device) && accelerator.Device.ValueString() == "" {
 			diags.AddError("Invalid node group accelerator", fmt.Sprintf("Node group %q: accelerator device must not be empty.", name))
 		}

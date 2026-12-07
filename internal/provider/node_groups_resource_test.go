@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"regexp"
+	"strings"
 	"sync"
 	"testing"
 
@@ -62,7 +63,15 @@ func (s *fakeManagedClusterServer) GetNodeGroups(ctx context.Context, req *clust
 	if err != nil {
 		return nil, err
 	}
-	return &cluster.GetNodeGroupsResponse{NodeGroups: cloneNodeGroups(managed.groups), Generation: managed.generation}, nil
+	groups := cloneNodeGroups(managed.groups)
+	for _, group := range groups {
+		for _, accelerator := range group.GetAccelerators() {
+			if accelerator.PartitionStrategy == nil {
+				accelerator.PartitionStrategy = cluster.PartitionStrategy_PARTITION_STRATEGY_UNKNOWN.Enum()
+			}
+		}
+	}
+	return &cluster.GetNodeGroupsResponse{NodeGroups: groups, Generation: managed.generation}, nil
 }
 
 func (s *fakeManagedClusterServer) SetNodeGroups(ctx context.Context, req *cluster.SetNodeGroupsRequest) (*cluster.SetNodeGroupsResponse, error) {
@@ -185,7 +194,11 @@ const nodeGroupCPU = `
   }
 `
 
-func nodeGroupGPU(maxNodes int) string {
+func nodeGroupGPU(maxNodes int, acceleratorAttributes ...string) string {
+	var extraAttributes string
+	if len(acceleratorAttributes) > 0 {
+		extraAttributes = "\n      " + strings.Join(acceleratorAttributes, "\n      ")
+	}
 	return fmt.Sprintf(`
   node_group {
     name                = "gpu-a100"
@@ -212,10 +225,10 @@ func nodeGroupGPU(maxNodes int) string {
     accelerator {
       device       = "A100"
       manufacturer = "NVIDIA"
-      count        = 8
+      count        = 8%s
     }
   }
-`, maxNodes)
+`, maxNodes, extraAttributes)
 }
 
 func nodeGroupsConfig(clusterName string, groups ...string) string {
@@ -515,6 +528,45 @@ resource "unionai_node_groups" "test" {
 	})
 }
 
+func TestNodeGroupsResource_PartitionStrategy(t *testing.T) {
+	fake, factories := newNodeGroupsTestServer(t)
+	var steps []resource.TestStep
+	for _, testCase := range []struct {
+		name  string
+		value *cluster.PartitionStrategy
+	}{
+		{"PARTITION_STRATEGY_NONE", cluster.PartitionStrategy_PARTITION_STRATEGY_NONE.Enum()},
+		{"PARTITION_STRATEGY_SINGLE", cluster.PartitionStrategy_PARTITION_STRATEGY_SINGLE.Enum()},
+		{"PARTITION_STRATEGY_MIXED", cluster.PartitionStrategy_PARTITION_STRATEGY_MIXED.Enum()},
+		{"unset", nil},
+	} {
+		group := nodeGroupGPU(4)
+		check := resource.TestCheckNoResourceAttr("data.unionai_node_groups.test", "node_group.0.accelerator.0.partition_strategy")
+		if testCase.value != nil {
+			group = nodeGroupGPU(4, fmt.Sprintf("partition_strategy = %q", testCase.name))
+			check = resource.TestCheckResourceAttr("data.unionai_node_groups.test", "node_group.0.accelerator.0.partition_strategy", testCase.name)
+		}
+		steps = append(steps, resource.TestStep{
+			Config: nodeGroupsConfig("prod", group) + `
+data "unionai_node_groups" "test" {
+  cluster = "prod"
+  depends_on = [unionai_node_groups.test]
+}
+`,
+			Check: resource.ComposeTestCheckFunc(check, func(_ *terraform.State) error {
+				actual := fake.groups("acme/prod")[0].GetAccelerators()[0]
+				want := &cluster.NodeGroupAccelerator{PartitionStrategy: testCase.value}
+				if (actual.PartitionStrategy == nil) != (want.PartitionStrategy == nil) ||
+					actual.GetPartitionStrategy() != want.GetPartitionStrategy() {
+					return fmt.Errorf("accelerator partition strategy (%s) sent to API: got %v, want %v", testCase.name, actual, want)
+				}
+				return nil
+			}),
+		})
+	}
+	resource.UnitTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: steps})
+}
+
 func TestNodeGroupsResource_ValidatesAtPlan(t *testing.T) {
 	_, factories := newNodeGroupsTestServer(t)
 
@@ -532,17 +584,19 @@ func TestNodeGroupsResource_ValidatesAtPlan(t *testing.T) {
 		groups []string
 		err    string
 	}{
-		"bad name":          {[]string{group(`name = "1-bad"`)}, `Invalid node group name`},
-		"duplicate name":    {[]string{group(`name = "a"`), group(`name = "a"` + "\n    max_nodes = 3")}, `Duplicate node group name`},
-		"weight":            {[]string{group("name = \"a\"\n    weight = 0")}, `weight must be between 1 and 100`},
-		"capacity type":     {[]string{group("name = \"a\"\n    capacity_types = [\"PREEMPTIBLE\"]")}, `capacity_types entries must be one of`},
-		"architecture":      {[]string{group("name = \"a\"\n    architecture = \"x86\"")}, `architecture must be one of`},
-		"bounds":            {[]string{group("name = \"a\"\n    min_nodes = 5\n    max_nodes = 2")}, `min_nodes \(5\) is greater than max_nodes`},
-		"disk size":         {[]string{"\n  node_group {\n    name = \"a\"\n    node_disk_size_gbs = 0\n    node_instance_types = [\"m\"]\n  }\n"}, `node_disk_size_gbs must be between 1`},
-		"no instance types": {[]string{"\n  node_group {\n    name = \"a\"\n    node_disk_size_gbs = 1\n    node_instance_types = []\n  }\n"}, `at least one instance type`},
-		"taint effect":      {[]string{group("name = \"a\"\n    taint {\n      key = \"k\"\n      effect = \"NO_SCHEDULE\"\n    }")}, `taint effect must be one of`},
-		"resource name":     {[]string{group("name = \"a\"\n    allocatable_resources = { CPU = \"1\" }")}, `allocatable_resources keys must be one of`},
-		"accelerator count": {[]string{group("name = \"a\"\n    accelerator {\n      device = \"T4\"\n      manufacturer = \"NVIDIA\"\n      count = 0\n    }")}, `accelerator count must be greater than 0`},
+		"bad name":                   {[]string{group(`name = "1-bad"`)}, `Invalid node group name`},
+		"duplicate name":             {[]string{group(`name = "a"`), group(`name = "a"` + "\n    max_nodes = 3")}, `Duplicate node group name`},
+		"weight":                     {[]string{group("name = \"a\"\n    weight = 0")}, `weight must be between 1 and 100`},
+		"capacity type":              {[]string{group("name = \"a\"\n    capacity_types = [\"PREEMPTIBLE\"]")}, `capacity_types entries must be one of`},
+		"architecture":               {[]string{group("name = \"a\"\n    architecture = \"x86\"")}, `architecture must be one of`},
+		"bounds":                     {[]string{group("name = \"a\"\n    min_nodes = 5\n    max_nodes = 2")}, `min_nodes \(5\) is greater than max_nodes`},
+		"disk size":                  {[]string{"\n  node_group {\n    name = \"a\"\n    node_disk_size_gbs = 0\n    node_instance_types = [\"m\"]\n  }\n"}, `node_disk_size_gbs must be between 1`},
+		"no instance types":          {[]string{"\n  node_group {\n    name = \"a\"\n    node_disk_size_gbs = 1\n    node_instance_types = []\n  }\n"}, `at least one instance type`},
+		"taint effect":               {[]string{group("name = \"a\"\n    taint {\n      key = \"k\"\n      effect = \"NO_SCHEDULE\"\n    }")}, `taint effect must be one of`},
+		"resource name":              {[]string{group("name = \"a\"\n    allocatable_resources = { CPU = \"1\" }")}, `allocatable_resources keys must be one of`},
+		"short partition strategy":   {[]string{nodeGroupGPU(4, `partition_strategy = "mixed"`)}, `partition_strategy must be one of\s+PARTITION_STRATEGY_MIXED,\s+PARTITION_STRATEGY_NONE,\s+PARTITION_STRATEGY_SINGLE`},
+		"unknown partition strategy": {[]string{nodeGroupGPU(4, `partition_strategy = "PARTITION_STRATEGY_UNKNOWN"`)}, `partition_strategy must be one of`},
+		"accelerator count":          {[]string{group("name = \"a\"\n    accelerator {\n      device = \"T4\"\n      manufacturer = \"NVIDIA\"\n      count = 0\n    }")}, `accelerator count must be greater than 0`},
 	}
 
 	for name, tc := range cases {
@@ -569,11 +623,12 @@ func TestNodeGroupToModelRejectsUnknownEnums(t *testing.T) {
 		Taints:        []*cluster.Taint{{Key: "k", Effect: cluster.TaintEffect(99)}},
 		Architecture:  cluster.NodeArchitecture(99),
 		CapacityTypes: []cluster.CapacityType{cluster.CapacityType(99)},
+		Accelerators:  []*cluster.NodeGroupAccelerator{{PartitionStrategy: cluster.PartitionStrategy(99).Enum()}},
 	})
-	if got := len(diags.Errors()); got != 3 {
-		t.Fatalf("got %d errors, want 3: %v", got, diags)
+	if got := len(diags.Errors()); got != 4 {
+		t.Fatalf("got %d errors, want 4: %v", got, diags)
 	}
-	for _, wanted := range []string{"taint effect", "architecture", "capacity type"} {
+	for _, wanted := range []string{"taint effect", "architecture", "capacity type", "accelerator partition strategy"} {
 		found := false
 		for _, err := range diags.Errors() {
 			if regexp.MustCompile(wanted).MatchString(err.Summary()) {
@@ -606,7 +661,13 @@ func TestNodeGroupConversionRoundTrip(t *testing.T) {
 			{Key: "dedicated", Effect: cluster.TaintEffect_PREFER_NO_SCHEDULE},
 		},
 		Accelerators: []*cluster.NodeGroupAccelerator{
-			{Device: "A100", Manufacturer: "NVIDIA", Count: 8, PartitionSize: "1g.5gb"},
+			{
+				Device:            "A100",
+				Manufacturer:      "NVIDIA",
+				Count:             8,
+				PartitionSize:     "1g.5gb",
+				PartitionStrategy: cluster.PartitionStrategy_PARTITION_STRATEGY_SINGLE.Enum(),
+			},
 		},
 		Architecture:  cluster.NodeArchitecture_NODE_ARCHITECTURE_ARM64,
 		CapacityTypes: []cluster.CapacityType{cluster.CapacityType_CAPACITY_TYPE_SPOT, cluster.CapacityType_CAPACITY_TYPE_RESERVED},
