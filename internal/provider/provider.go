@@ -172,6 +172,7 @@ func (p *UnionaiProvider) Resources(ctx context.Context) []func() resource.Resou
 		NewQueueResource,
 		NewSettingsOverrideResource,
 		NewNodeGroupsResource,
+		NewDeploymentValuesResource,
 	}
 }
 
