@@ -37,6 +37,9 @@ type QueueDataSourceModel struct {
 	Depth             types.Int64  `tfsdk:"depth"`
 	Priority          types.String `tfsdk:"priority"`
 	Fairness          types.String `tfsdk:"fairness"`
+	Scheduling        types.String `tfsdk:"scheduling"`
+	MaxResources      types.Map    `tfsdk:"max_resources"`
+	MaxAccelerators   types.List   `tfsdk:"max_accelerators"`
 	State             types.String `tfsdk:"state"`
 	ClusterManaged    types.Bool   `tfsdk:"cluster_managed"`
 	AvailableClusters types.Set    `tfsdk:"available_clusters"`
@@ -87,6 +90,27 @@ func (d *QueueDataSource) Schema(ctx context.Context, req datasource.SchemaReque
 			"fairness": schema.StringAttribute{
 				Computed:            true,
 				MarkdownDescription: "Cross-project scheduling policy within this queue: `round_robin` or `shuffle_interleave`.",
+			},
+			"scheduling": schema.StringAttribute{
+				Computed:            true,
+				MarkdownDescription: "Scheduling policy used when an action does not fit the queue's remaining resource caps: `default`, `strict_fifo`, or `greedy_capacity`.",
+			},
+			"max_resources": schema.MapAttribute{
+				Computed:            true,
+				ElementType:         types.StringType,
+				MarkdownDescription: "Per-resource caps on the total requests of this queue's in-flight actions. Supported keys are `cpu`, `memory`, and `ephemeral_storage`; values are Kubernetes quantities. GPUs are not included.",
+			},
+			"max_accelerators": schema.ListNestedAttribute{
+				Computed:            true,
+				MarkdownDescription: "Per-accelerator caps for GPUs and other accelerator devices. Each entry identifies a device class and optionally a model and partition size.",
+				NestedObject: schema.NestedAttributeObject{
+					Attributes: map[string]schema.Attribute{
+						"device_class":   schema.StringAttribute{Computed: true, MarkdownDescription: "Accelerator class, such as `NVIDIA_GPU` or `GOOGLE_TPU`."},
+						"device":         schema.StringAttribute{Computed: true, MarkdownDescription: "Device model; empty for a class-wide NVIDIA cap."},
+						"partition_size": schema.StringAttribute{Computed: true, MarkdownDescription: "Partition size, or null for an unpartitioned device."},
+						"count":          schema.Int64Attribute{Computed: true, MarkdownDescription: "Maximum number of devices or partitions."},
+					},
+				},
 			},
 			"state": schema.StringAttribute{
 				Computed:            true,
@@ -173,6 +197,12 @@ func (d *QueueDataSource) Read(ctx context.Context, req datasource.ReadRequest, 
 	data.Depth = types.Int64Value(int64(spec.GetDepth()))
 	data.Priority = queuePriorityToTerraform(spec.GetPriority())
 	data.Fairness = queueFairnessToTerraform(spec.GetFairness())
+	data.Scheduling = queueSchedulingToTerraform(spec.GetScheduling())
+	maxResources, mapDiags := queueMaxResourcesToTerraform(ctx, spec.GetMaxResources())
+	resp.Diagnostics.Append(mapDiags...)
+	data.MaxResources = maxResources
+	data.MaxAccelerators, mapDiags = queueAcceleratorsToTerraform(ctx, spec.GetMaxAccelerators())
+	resp.Diagnostics.Append(mapDiags...)
 	data.State = queueStateToTerraform(q.GetStatus().GetState())
 	data.ClusterManaged = types.BoolValue(q.GetStatus().GetClusterManaged())
 	data.AvailableClusters = convertArrayToSetGetter(
