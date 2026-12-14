@@ -11,7 +11,9 @@ Manages the complete set of node groups declared on a cluster. Union uses the de
 
 ~> **This resource is for customer-managed clusters.** Union manages the node groups of a Union-provisioned (BYOC) cluster, and the control plane refuses writes to them with a permission error. The same goes for a cluster whose type was never recorded. To write a customer-managed cluster's node groups, the caller needs `MANAGE_CLUSTER` on the cluster.
 
-~> **One resource owns every node group on a cluster.** Each write replaces the whole set, so a group missing from the configuration is deleted, including one created outside Terraform. Declare exactly one `unionai_node_groups` per cluster. On create, Terraform warns about any existing groups the configuration drops. Each write rebuilds node groups and accelerators from the resource schema, which drops API fields such as node group shapes and accelerator partition layouts.
+~> **One resource owns every node group on a cluster.** Each write replaces the whole set, so a group missing from the configuration is deleted, including one created outside Terraform. Declare exactly one `unionai_node_groups` per cluster. On create, Terraform warns about any existing groups the configuration drops.
+
+On create and update, Terraform carries forward server-supplied partition layouts for accelerators with a unique match in the same named group. The device, manufacturer, count, partition size, and strategy must match. Terraform carries forward node shapes for retained instance types when the group's architecture, disk size, pod limit, allocatable resources, and accelerator definitions are unchanged. Changing those fields can discard the corresponding server metadata.
 
 ### Concurrent changes
 

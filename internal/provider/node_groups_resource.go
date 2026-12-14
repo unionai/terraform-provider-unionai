@@ -286,6 +286,7 @@ func (r *NodeGroupsResource) Create(ctx context.Context, req resource.CreateRequ
 		return
 	}
 
+	preserveNodeGroupMetadata(groups, existing.GetNodeGroups())
 	generation, err := r.setNodeGroups(ctx, org, clusterName, groups, existing.GetGeneration())
 	if err != nil {
 		resp.Diagnostics.Append(nodeGroupsError("set", org, clusterName, err))
@@ -380,7 +381,20 @@ func (r *NodeGroupsResource) Update(ctx context.Context, req resource.UpdateRequ
 		return
 	}
 
-	generation, err := r.setNodeGroups(ctx, org, clusterName, groups, uint64(state.Generation.ValueInt64()))
+	existing, err := r.conn.GetNodeGroups(ctx, &cluster.GetNodeGroupsRequest{Id: managedClusterId(org, clusterName)})
+	if err != nil {
+		resp.Diagnostics.Append(nodeGroupsError("read", org, clusterName, err))
+		return
+	}
+	expectedGeneration := uint64(state.Generation.ValueInt64())
+	if existing.GetGeneration() != expectedGeneration {
+		err := status.Errorf(codes.Aborted, "expected generation %d, cluster is at %d", expectedGeneration, existing.GetGeneration())
+		resp.Diagnostics.Append(nodeGroupsError("set", org, clusterName, err))
+		return
+	}
+
+	preserveNodeGroupMetadata(groups, existing.GetNodeGroups())
+	generation, err := r.setNodeGroups(ctx, org, clusterName, groups, expectedGeneration)
 	if err != nil {
 		resp.Diagnostics.Append(nodeGroupsError("set", org, clusterName, err))
 		return

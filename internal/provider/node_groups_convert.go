@@ -395,6 +395,75 @@ func fitNodeGroupToPrior(model nodeGroupModel, prior nodeGroupModel) nodeGroupMo
 	return model
 }
 
+type acceleratorSpec struct {
+	device        string
+	manufacturer  string
+	count         int64
+	partitionSize string
+	strategy      cluster.PartitionStrategy
+}
+
+func acceleratorsBySpec(accelerators []*cluster.NodeGroupAccelerator) map[acceleratorSpec][]*cluster.NodeGroupAccelerator {
+	bySpec := make(map[acceleratorSpec][]*cluster.NodeGroupAccelerator, len(accelerators))
+	for _, accelerator := range accelerators {
+		spec := acceleratorSpec{
+			device:        accelerator.GetDevice(),
+			manufacturer:  accelerator.GetManufacturer(),
+			count:         accelerator.GetCount(),
+			partitionSize: accelerator.GetPartitionSize(),
+			strategy:      accelerator.GetPartitionStrategy(),
+		}
+		bySpec[spec] = append(bySpec[spec], accelerator)
+	}
+	return bySpec
+}
+
+func allocatableByName(group *cluster.NodeGroup) map[core.Resources_ResourceName]string {
+	resources := make(map[core.Resources_ResourceName]string, len(group.GetAllocatableResources()))
+	for _, entry := range group.GetAllocatableResources() {
+		resources[entry.GetName()] = entry.GetValue()
+	}
+	return resources
+}
+
+// preserveNodeGroupMetadata carries forward layouts and shapes from the guarded server read.
+func preserveNodeGroupMetadata(planned, existing []*cluster.NodeGroup) {
+	byName := make(map[string]*cluster.NodeGroup, len(existing))
+	for _, group := range existing {
+		byName[group.GetName()] = group
+	}
+	for _, group := range planned {
+		previous := byName[group.GetName()]
+		if previous == nil {
+			continue
+		}
+		plannedAccelerators := acceleratorsBySpec(group.GetAccelerators())
+		previousAccelerators := acceleratorsBySpec(previous.GetAccelerators())
+		for spec, accelerators := range plannedAccelerators {
+			matches := previousAccelerators[spec]
+			if len(accelerators) == 1 && len(matches) == 1 {
+				accelerators[0].Layout = matches[0].GetLayout()
+			}
+		}
+
+		if len(previous.GetShapes()) == 0 ||
+			group.GetArchitecture() != previous.GetArchitecture() ||
+			group.GetNodeDiskSizeGbs() != previous.GetNodeDiskSizeGbs() ||
+			group.GetMaxPods() != previous.GetMaxPods() ||
+			!maps.Equal(allocatableByName(group), allocatableByName(previous)) ||
+			!maps.EqualFunc(plannedAccelerators, previousAccelerators, func(planned, previous []*cluster.NodeGroupAccelerator) bool {
+				return len(planned) == len(previous)
+			}) {
+			continue
+		}
+		for _, shape := range previous.GetShapes() {
+			if slices.Contains(group.GetNodeInstanceTypes(), shape.GetInstanceType()) {
+				group.Shapes = append(group.Shapes, shape)
+			}
+		}
+	}
+}
+
 // nodeGroupFromModel builds the proto for one group. It assumes validateNodeGroup has already
 // passed, but still refuses values it cannot represent rather than sending a zero in their place.
 func nodeGroupFromModel(ctx context.Context, model nodeGroupModel) (*cluster.NodeGroup, diag.Diagnostics) {

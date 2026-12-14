@@ -357,6 +357,61 @@ data "unionai_node_groups" "test" {
 	})
 }
 
+func TestNodeGroupsResource_PreservesServerMetadata(t *testing.T) {
+	fake, factories := newNodeGroupsTestServer(t)
+	layout := &cluster.StaticPartitionLayout{
+		SlicesPerDevice: []*cluster.PartitionSlice{{Profile: "1g.5gb", Count: 7}},
+	}
+	shape := &cluster.NodeGroupShape{
+		InstanceType: "p4d.24xlarge",
+		AllocatableResources: []*core.Resources_ResourceEntry{
+			{Name: core.Resources_CPU, Value: "96"},
+			{Name: core.Resources_MEMORY, Value: "1Ti"},
+		},
+	}
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{Config: nodeGroupsConfig("prod", nodeGroupGPU(4))},
+			{
+				PreConfig: func() {
+					fake.mu.Lock()
+					defer fake.mu.Unlock()
+					managed := fake.clusters["acme/prod"]
+					group := managed.groups[0]
+					group.Accelerators[0].Layout = &cluster.NodeGroupAccelerator_StaticLayout{StaticLayout: layout}
+					group.Shapes = []*cluster.NodeGroupShape{shape}
+					managed.generation++
+				},
+				Config: nodeGroupsConfig("prod", nodeGroupGPU(8)),
+				Check: func(*terraform.State) error {
+					group := fake.groups("acme/prod")[0]
+					if group.GetMaxNodes() != 8 {
+						return fmt.Errorf("max_nodes = %d, want 8", group.GetMaxNodes())
+					}
+					if got := group.GetAccelerators()[0].GetStaticLayout(); !proto.Equal(got, layout) {
+						return fmt.Errorf("static layout = %v, want %v", got, layout)
+					}
+					if shapes := group.GetShapes(); len(shapes) != 1 || !proto.Equal(shapes[0], shape) {
+						return fmt.Errorf("shapes = %v, want %v", shapes, shape)
+					}
+					return nil
+				},
+			},
+			{
+				Config: nodeGroupsConfig("prod", nodeGroupGPU(8, `partition_strategy = "PARTITION_STRATEGY_NONE"`)),
+				Check: func(*terraform.State) error {
+					group := fake.groups("acme/prod")[0]
+					if group.GetAccelerators()[0].GetLayout() != nil || len(group.GetShapes()) != 0 {
+						return fmt.Errorf("layout or shapes carried over after strategy changed: %v", group)
+					}
+					return nil
+				},
+			},
+		},
+	})
+}
+
 // Drift made outside Terraform shows up in the plan.
 func TestNodeGroupsResource_DetectsDrift(t *testing.T) {
 	fake, factories := newNodeGroupsTestServer(t)

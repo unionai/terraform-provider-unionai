@@ -527,6 +527,93 @@ func (m *NodeGroupAccelerator) validate(all bool) error {
 
 	// no validation rules for PartitionSize
 
+	switch v := m.Layout.(type) {
+	case *NodeGroupAccelerator_StaticLayout:
+		if v == nil {
+			err := NodeGroupAcceleratorValidationError{
+				field:  "Layout",
+				reason: "oneof value cannot be a typed-nil",
+			}
+			if !all {
+				return err
+			}
+			errors = append(errors, err)
+		}
+
+		if all {
+			switch v := interface{}(m.GetStaticLayout()).(type) {
+			case interface{ ValidateAll() error }:
+				if err := v.ValidateAll(); err != nil {
+					errors = append(errors, NodeGroupAcceleratorValidationError{
+						field:  "StaticLayout",
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			case interface{ Validate() error }:
+				if err := v.Validate(); err != nil {
+					errors = append(errors, NodeGroupAcceleratorValidationError{
+						field:  "StaticLayout",
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			}
+		} else if v, ok := interface{}(m.GetStaticLayout()).(interface{ Validate() error }); ok {
+			if err := v.Validate(); err != nil {
+				return NodeGroupAcceleratorValidationError{
+					field:  "StaticLayout",
+					reason: "embedded message failed validation",
+					cause:  err,
+				}
+			}
+		}
+
+	case *NodeGroupAccelerator_DynamicLayout:
+		if v == nil {
+			err := NodeGroupAcceleratorValidationError{
+				field:  "Layout",
+				reason: "oneof value cannot be a typed-nil",
+			}
+			if !all {
+				return err
+			}
+			errors = append(errors, err)
+		}
+
+		if all {
+			switch v := interface{}(m.GetDynamicLayout()).(type) {
+			case interface{ ValidateAll() error }:
+				if err := v.ValidateAll(); err != nil {
+					errors = append(errors, NodeGroupAcceleratorValidationError{
+						field:  "DynamicLayout",
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			case interface{ Validate() error }:
+				if err := v.Validate(); err != nil {
+					errors = append(errors, NodeGroupAcceleratorValidationError{
+						field:  "DynamicLayout",
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			}
+		} else if v, ok := interface{}(m.GetDynamicLayout()).(interface{ Validate() error }); ok {
+			if err := v.Validate(); err != nil {
+				return NodeGroupAcceleratorValidationError{
+					field:  "DynamicLayout",
+					reason: "embedded message failed validation",
+					cause:  err,
+				}
+			}
+		}
+
+	default:
+		_ = v // ensures v is used
+	}
+
 	if m.PartitionStrategy != nil {
 		// no validation rules for PartitionStrategy
 	}
@@ -610,6 +697,348 @@ var _ interface {
 	Cause() error
 	ErrorName() string
 } = NodeGroupAcceleratorValidationError{}
+
+// Validate checks the field values on StaticPartitionLayout with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *StaticPartitionLayout) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on StaticPartitionLayout with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// StaticPartitionLayoutMultiError, or nil if none found.
+func (m *StaticPartitionLayout) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *StaticPartitionLayout) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	for idx, item := range m.GetSlicesPerDevice() {
+		_, _ = idx, item
+
+		if all {
+			switch v := interface{}(item).(type) {
+			case interface{ ValidateAll() error }:
+				if err := v.ValidateAll(); err != nil {
+					errors = append(errors, StaticPartitionLayoutValidationError{
+						field:  fmt.Sprintf("SlicesPerDevice[%v]", idx),
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			case interface{ Validate() error }:
+				if err := v.Validate(); err != nil {
+					errors = append(errors, StaticPartitionLayoutValidationError{
+						field:  fmt.Sprintf("SlicesPerDevice[%v]", idx),
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			}
+		} else if v, ok := interface{}(item).(interface{ Validate() error }); ok {
+			if err := v.Validate(); err != nil {
+				return StaticPartitionLayoutValidationError{
+					field:  fmt.Sprintf("SlicesPerDevice[%v]", idx),
+					reason: "embedded message failed validation",
+					cause:  err,
+				}
+			}
+		}
+
+	}
+
+	if len(errors) > 0 {
+		return StaticPartitionLayoutMultiError(errors)
+	}
+
+	return nil
+}
+
+// StaticPartitionLayoutMultiError is an error wrapping multiple validation
+// errors returned by StaticPartitionLayout.ValidateAll() if the designated
+// constraints aren't met.
+type StaticPartitionLayoutMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m StaticPartitionLayoutMultiError) Error() string {
+	msgs := make([]string, 0, len(m))
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m StaticPartitionLayoutMultiError) AllErrors() []error { return m }
+
+// StaticPartitionLayoutValidationError is the validation error returned by
+// StaticPartitionLayout.Validate if the designated constraints aren't met.
+type StaticPartitionLayoutValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e StaticPartitionLayoutValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e StaticPartitionLayoutValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e StaticPartitionLayoutValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e StaticPartitionLayoutValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e StaticPartitionLayoutValidationError) ErrorName() string {
+	return "StaticPartitionLayoutValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e StaticPartitionLayoutValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sStaticPartitionLayout.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = StaticPartitionLayoutValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = StaticPartitionLayoutValidationError{}
+
+// Validate checks the field values on PartitionSlice with the rules defined in
+// the proto definition for this message. If any rules are violated, the first
+// error encountered is returned, or nil if there are no violations.
+func (m *PartitionSlice) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on PartitionSlice with the rules defined
+// in the proto definition for this message. If any rules are violated, the
+// result is a list of violation errors wrapped in PartitionSliceMultiError,
+// or nil if none found.
+func (m *PartitionSlice) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *PartitionSlice) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for Profile
+
+	// no validation rules for Count
+
+	if len(errors) > 0 {
+		return PartitionSliceMultiError(errors)
+	}
+
+	return nil
+}
+
+// PartitionSliceMultiError is an error wrapping multiple validation errors
+// returned by PartitionSlice.ValidateAll() if the designated constraints
+// aren't met.
+type PartitionSliceMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m PartitionSliceMultiError) Error() string {
+	msgs := make([]string, 0, len(m))
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m PartitionSliceMultiError) AllErrors() []error { return m }
+
+// PartitionSliceValidationError is the validation error returned by
+// PartitionSlice.Validate if the designated constraints aren't met.
+type PartitionSliceValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e PartitionSliceValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e PartitionSliceValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e PartitionSliceValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e PartitionSliceValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e PartitionSliceValidationError) ErrorName() string { return "PartitionSliceValidationError" }
+
+// Error satisfies the builtin error interface
+func (e PartitionSliceValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sPartitionSlice.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = PartitionSliceValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = PartitionSliceValidationError{}
+
+// Validate checks the field values on DynamicPartitionLayout with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *DynamicPartitionLayout) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on DynamicPartitionLayout with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// DynamicPartitionLayoutMultiError, or nil if none found.
+func (m *DynamicPartitionLayout) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *DynamicPartitionLayout) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	if len(errors) > 0 {
+		return DynamicPartitionLayoutMultiError(errors)
+	}
+
+	return nil
+}
+
+// DynamicPartitionLayoutMultiError is an error wrapping multiple validation
+// errors returned by DynamicPartitionLayout.ValidateAll() if the designated
+// constraints aren't met.
+type DynamicPartitionLayoutMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m DynamicPartitionLayoutMultiError) Error() string {
+	msgs := make([]string, 0, len(m))
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m DynamicPartitionLayoutMultiError) AllErrors() []error { return m }
+
+// DynamicPartitionLayoutValidationError is the validation error returned by
+// DynamicPartitionLayout.Validate if the designated constraints aren't met.
+type DynamicPartitionLayoutValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e DynamicPartitionLayoutValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e DynamicPartitionLayoutValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e DynamicPartitionLayoutValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e DynamicPartitionLayoutValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e DynamicPartitionLayoutValidationError) ErrorName() string {
+	return "DynamicPartitionLayoutValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e DynamicPartitionLayoutValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sDynamicPartitionLayout.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = DynamicPartitionLayoutValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = DynamicPartitionLayoutValidationError{}
 
 // Validate checks the field values on ManagedClusterInfo with the rules
 // defined in the proto definition for this message. If any rules are
@@ -848,6 +1277,37 @@ func (m *ManagedClusterInfo) validate(all bool) error {
 	}
 
 	// no validation rules for Namespace
+
+	// no validation rules for UnionProvisioned
+
+	if all {
+		switch v := interface{}(m.GetVmSandbox()).(type) {
+		case interface{ ValidateAll() error }:
+			if err := v.ValidateAll(); err != nil {
+				errors = append(errors, ManagedClusterInfoValidationError{
+					field:  "VmSandbox",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		case interface{ Validate() error }:
+			if err := v.Validate(); err != nil {
+				errors = append(errors, ManagedClusterInfoValidationError{
+					field:  "VmSandbox",
+					reason: "embedded message failed validation",
+					cause:  err,
+				})
+			}
+		}
+	} else if v, ok := interface{}(m.GetVmSandbox()).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return ManagedClusterInfoValidationError{
+				field:  "VmSandbox",
+				reason: "embedded message failed validation",
+				cause:  err,
+			}
+		}
+	}
 
 	if len(errors) > 0 {
 		return ManagedClusterInfoMultiError(errors)
