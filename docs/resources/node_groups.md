@@ -13,6 +13,8 @@ Manages the complete set of node groups declared on a cluster. Union uses the de
 
 ~> **One resource owns every node group on a cluster.** Each write replaces the whole set, so a group missing from the configuration is deleted, including one created outside Terraform. Declare exactly one `unionai_node_groups` per cluster. On create, Terraform warns about any existing groups the configuration drops.
 
+On create and update, Terraform carries forward server-supplied partition layouts for accelerators with a unique match in the same named group. The device, manufacturer, count, partition size, and strategy must match. Terraform carries forward node shapes for retained instance types when the group's architecture, disk size, pod limit, allocatable resources, and accelerator definitions are unchanged. Changing those fields can discard the corresponding server metadata.
+
 ### Concurrent changes
 
 The control plane keeps a change counter for each cluster's node groups, which this resource stores as `generation`. Every update sends it back. If the node groups changed outside Terraform since the last refresh, the write is refused and the apply fails with *Node groups changed outside Terraform*. Run `terraform plan` to see the current groups, then apply again. Terraform never retries the write on its own.
@@ -55,6 +57,9 @@ resource "unionai_node_groups" "prod" {
       device       = "A100"
       manufacturer = "NVIDIA"
       count        = 8
+
+      # Set this only if the control plane supports it and the devices use mixed resource naming.
+      # partition_strategy = "PARTITION_STRATEGY_MIXED"
     }
   }
 }
@@ -276,7 +281,8 @@ Required:
 
 Optional:
 
-- `partition_size` (String) Multi-instance partition size, e.g. `1g.5gb`. Unset means the device is not partitioned.
+- `partition_size` (String) Multi-instance partition size, e.g. `1g.5gb`. Leave unset for whole devices.
+- `partition_strategy` (String) How accelerator partitions are advertised. `PARTITION_STRATEGY_NONE` advertises whole devices, `PARTITION_STRATEGY_SINGLE` advertises one partition profile per node under the vendor resource name, and `PARTITION_STRATEGY_MIXED` advertises each profile under its own resource name. Omitting this attribute clears any existing strategy on apply. Use it only with a control plane that supports this field. Older control planes discard the value, so Terraform plans the same change after every refresh.
 
 ## Import
 
