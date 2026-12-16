@@ -88,6 +88,35 @@ resource "unionai_queue" "production" {
 }
 ```
 
+### Mixed GPU caps
+
+```terraform
+resource "unionai_queue" "janmixedgpu" {
+  name     = "jan-mixed-gpu"
+  clusters = ["*"]
+
+  run_concurrency    = 50
+  action_concurrency = 500
+  depth              = 10000
+
+  priority   = "medium"
+  scheduling = "greedy_capacity"
+
+  max_accelerators = [
+    # Requests for NVIDIA GPUs without a named device.
+    {
+      device_class = "NVIDIA_GPU"
+      count        = 80
+    },
+    # Requests for T4 devices.
+    {
+      device = "nvidia-t4"
+      count  = 10
+    }
+  ]
+}
+```
+
 ## Schema
 
 ### Required
