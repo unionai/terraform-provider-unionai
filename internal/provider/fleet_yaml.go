@@ -140,10 +140,27 @@ func canonicalRoot(raw []byte) (*yaml.Node, error) {
 }
 
 func parseRoot(raw []byte) (*yaml.Node, error) {
+	root, err := parseSingleYAMLRoot(raw)
+	if errors.Is(err, io.EOF) {
+		return nil, safeDecodeError(err)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if root.Kind != yaml.MappingNode || len(root.Content) == 0 {
+		return nil, nodeError("values document root must be a non-empty mapping", root)
+	}
+	return root, nil
+}
+
+func parseSingleYAMLRoot(raw []byte) (*yaml.Node, error) {
 	decoder := yaml.NewDecoder(bytes.NewReader(raw))
 
 	var document yaml.Node
 	if err := decoder.Decode(&document); err != nil {
+		if errors.Is(err, io.EOF) {
+			return nil, err
+		}
 		return nil, safeDecodeError(err)
 	}
 
@@ -157,11 +174,7 @@ func parseRoot(raw []byte) (*yaml.Node, error) {
 	if document.Kind != yaml.DocumentNode || len(document.Content) != 1 {
 		return nil, nodeError("values must contain one YAML document root", &document)
 	}
-	root := document.Content[0]
-	if root.Kind != yaml.MappingNode || len(root.Content) == 0 {
-		return nil, nodeError("values document root must be a non-empty mapping", root)
-	}
-	return root, nil
+	return document.Content[0], nil
 }
 
 func encodeDocument(root *yaml.Node) (fleetYAMLDocument, error) {

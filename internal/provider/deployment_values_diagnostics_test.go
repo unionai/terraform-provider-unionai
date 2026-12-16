@@ -32,6 +32,7 @@ func fleetResourceState(t *testing.T, r *deploymentValuesResource, org, cluster,
 	model := deploymentValuesModel{
 		ID: valuesString(org + "/" + cluster), Org: valuesString(org), Cluster: valuesString(cluster), View: valuesString(view),
 		ValuesYAML:                       fleetYAMLDocumentValue{StringValue: valuesString(yaml)},
+		Edits:                            types.ListValueMust(fleetEditObjectType, nil),
 		deploymentValuesRevisionMetadata: unknownDeploymentValuesRevision(),
 	}
 	model.Revision = types.Int64Value(1)
@@ -261,7 +262,7 @@ func TestDeploymentValuesResource_ImportFailedRender(t *testing.T) {
 func TestDeploymentValuesResource_ErrorMappingAndMetadata(t *testing.T) {
 	fake, p := startFakeFleet(t)
 	r := fleetResourceForTest(t, p)
-	for _, id := range []string{"", "/prod", "acme/", "acme/prod/foo", "prod:edits", "acme:x/prod"} {
+	for _, id := range []string{"", "/prod", "acme/", "acme/prod/foo", "prod:unknown", "prod:edits:edits", "acme:x/prod", ":edits"} {
 		resp := resource.ImportStateResponse{}
 		r.ImportState(t.Context(), resource.ImportStateRequest{ID: id}, &resp)
 		assertFleetDiagnostic(t, resp.Diagnostics, diag.SeverityError, "Invalid deployment values import ID")

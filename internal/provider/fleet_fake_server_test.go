@@ -37,6 +37,7 @@ type fakeFleetTarget struct {
 
 	embeddedTemplates bool
 	permissionError   string
+	entitlementError  string
 	beforeUpdate      func(*fakeFleetTarget)
 	nextUpdateError   error
 	nextRenderFailure *fleet.ValuesRenderStatus
@@ -118,14 +119,17 @@ func (s *fakeFleetServer) UpdateDeploymentValues(_ context.Context, req *fleet.U
 		return nil, status.Error(codes.FailedPrecondition, "deployment values are not initialized")
 	case prior.GetRevision() != req.GetExpectedRevision():
 		return nil, status.Errorf(codes.FailedPrecondition, "deployment values have moved on from revision %d", req.GetExpectedRevision())
-	case req.GetEdits() != nil:
-		return nil, status.Error(codes.Unimplemented, "the fake does not implement explicit edits")
 	}
-	view, submitted := fleet.ValuesView_VALUES_VIEW_FLEET_VALUES, req.GetValuesYaml()
-	if document := req.GetDocument(); document != nil {
-		view, submitted = document.GetView(), document.GetValuesYaml()
+	var next *fleet.DeploymentRevision
+	if edits := req.GetEdits(); edits != nil {
+		next, err = target.updateEdits(prior, edits.GetEdits())
+	} else {
+		view, submitted := fleet.ValuesView_VALUES_VIEW_FLEET_VALUES, req.GetValuesYaml()
+		if document := req.GetDocument(); document != nil {
+			view, submitted = document.GetView(), document.GetValuesYaml()
+		}
+		next, err = target.updateDocument(prior, view, submitted)
 	}
-	next, err := target.updateDocument(prior, view, submitted)
 	if err != nil {
 		return nil, err
 	}
@@ -159,7 +163,25 @@ func (target *fakeFleetTarget) updateDocument(prior *fleet.DeploymentRevision, v
 	if err != nil {
 		return nil, err
 	}
-	edits := mergeFakeFleetEdits(prior.GetUserEdits(), changes)
+	if target.entitlementError != "" && len(changes) != 0 {
+		return nil, status.Error(codes.PermissionDenied, target.entitlementError)
+	}
+	return target.composeRevision(prior, changes, nil, proto.String(raw))
+}
+
+func (target *fakeFleetTarget) updateEdits(prior *fleet.DeploymentRevision, edits []*fleet.ValuesEdit) (*fleet.DeploymentRevision, error) {
+	changes, resets, err := validateFakeFleetEdits(edits)
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	if target.entitlementError != "" && fakeFleetChangingEdits(prior, changes) {
+		return nil, status.Error(codes.PermissionDenied, target.entitlementError)
+	}
+	return target.composeRevision(prior, changes, resets, nil)
+}
+
+func (target *fakeFleetTarget) composeRevision(prior *fleet.DeploymentRevision, changes []*fleet.ValuesEdit, resets [][]string, submitted *string) (*fleet.DeploymentRevision, error) {
+	edits := mergeFakeFleetEdits(prior.GetUserEdits(), changes, resets)
 	intent, err := fakeFleetIntentFingerprint(edits)
 	if err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
@@ -172,7 +194,7 @@ func (target *fakeFleetTarget) updateDocument(prior *fleet.DeploymentRevision, v
 		Chart:               prior.GetChart(),
 		State:               fleet.DeploymentRevisionState_DEPLOYMENT_REVISION_STATE_PENDING,
 		LifecycleMessage:    "deployment values saved",
-		SubmittedValuesYaml: proto.String(raw),
+		SubmittedValuesYaml: submitted,
 		UserEdits:           edits,
 		IntentFingerprint:   intent,
 	}
