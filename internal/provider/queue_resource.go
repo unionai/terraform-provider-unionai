@@ -158,11 +158,11 @@ func (r *QueueResource) Schema(ctx context.Context, req resource.SchemaRequest, 
 						},
 						"device": schema.StringAttribute{
 							Optional:            true,
-							MarkdownDescription: "Device model, for example `nvidia-tesla-a100`. If omitted, the cap applies to all NVIDIA devices in the selected class; only `NVIDIA_GPU` supports a class-wide cap.",
+							MarkdownDescription: "Device model, for example `nvidia-tesla-a100`. If omitted, the cap applies only to requests that do not name a device. Only `NVIDIA_GPU` supports this form. Requests naming a device are not limited by this entry.",
 						},
 						"partition_size": schema.StringAttribute{
 							Optional:            true,
-							MarkdownDescription: "Partition size for a partitioned device, for example `1g.5gb`. Omit for a whole, unpartitioned device.",
+							MarkdownDescription: "Partition size, for example `1g.5gb`. If omitted, the cap covers the selected device across all partition sizes, including whole devices.",
 						},
 						"count": schema.Int64Attribute{
 							Required:            true,

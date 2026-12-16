@@ -106,8 +106,8 @@ func (d *QueueDataSource) Schema(ctx context.Context, req datasource.SchemaReque
 				NestedObject: schema.NestedAttributeObject{
 					Attributes: map[string]schema.Attribute{
 						"device_class":   schema.StringAttribute{Computed: true, MarkdownDescription: "Accelerator class, such as `NVIDIA_GPU` or `GOOGLE_TPU`."},
-						"device":         schema.StringAttribute{Computed: true, MarkdownDescription: "Device model; empty for a class-wide NVIDIA cap."},
-						"partition_size": schema.StringAttribute{Computed: true, MarkdownDescription: "Partition size, or null for an unpartitioned device."},
+						"device":         schema.StringAttribute{Computed: true, MarkdownDescription: "Device model, or null for a cap on NVIDIA requests that name no device. Requests naming a device are not limited by this entry."},
+						"partition_size": schema.StringAttribute{Computed: true, MarkdownDescription: "Partition size, or null when the cap covers all partition sizes, including whole devices."},
 						"count":          schema.Int64Attribute{Computed: true, MarkdownDescription: "Maximum number of devices or partitions."},
 					},
 				},
