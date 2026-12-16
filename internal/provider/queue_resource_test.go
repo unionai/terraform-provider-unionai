@@ -492,6 +492,76 @@ func TestQueueResource_UpdatePreservesUnknownMaxResourcesAndAllowsClear(t *testi
 	})
 }
 
+func TestQueueResource_UpdatePreservesUnknownAcceleratorsAndAllowsClear(t *testing.T) {
+	current := sampleQueueWithAcceleratorCap("batch", queue.QueueState_QUEUE_STATE_ACTIVE)
+	current.Spec.MaxAccelerators[0].Accelerator.PartitionSizeValue = &core.GPUAccelerator_PartitionSize{PartitionSize: "1g.5gb"}
+
+	for _, tc := range []struct {
+		name    string
+		unknown bool
+		wantCap bool
+	}{
+		{name: "unknown plan preserves existing cap", unknown: true, wantCap: true},
+		{name: "empty list clears existing cap"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var captured *queue.UpdateQueueRequest
+			r := &QueueResource{org: "acme", conn: &mockQueueClient{
+				getFn: func(ctx context.Context, req *queue.GetQueueRequest) (*queue.GetQueueResponse, error) {
+					return &queue.GetQueueResponse{Queue: current}, nil
+				},
+				updateFn: func(ctx context.Context, req *queue.UpdateQueueRequest) (*queue.UpdateQueueResponse, error) {
+					captured = req
+					updated := sampleQueue("batch", queue.QueueState_QUEUE_STATE_ACTIVE)
+					updated.Spec = req.GetSpec()
+					return &queue.UpdateQueueResponse{Queue: updated}, nil
+				},
+			}}
+			plan := newQueuePlan(t, queuePlanValues{
+				name: "batch", pool: "default", clusters: []string{"*"},
+				runConcurrency: 5, depth: 100, priority: "max", fairness: "round_robin",
+				maxAcceleratorsUnknown: tc.unknown,
+			})
+			resp := &resource.UpdateResponse{State: tfsdk.State{Schema: queueSchema(t).Schema}}
+			r.Update(context.Background(), resource.UpdateRequest{Plan: plan}, resp)
+			if resp.Diagnostics.HasError() || captured == nil {
+				t.Fatalf("Update failed: %v, request: %v", resp.Diagnostics.Errors(), captured)
+			}
+			caps := captured.GetSpec().GetMaxAccelerators()
+			if !tc.wantCap {
+				if len(caps) != 0 {
+					t.Fatalf("expected no accelerator caps, got %v", caps)
+				}
+				return
+			}
+			if len(caps) != 1 || caps[0].GetCount() != 2 || caps[0].GetAccelerator().GetDevice() != "nvidia-tesla-a100" || caps[0].GetAccelerator().GetPartitionSize() != "1g.5gb" {
+				t.Fatalf("expected existing partition cap to be preserved, got %v", caps)
+			}
+		})
+	}
+}
+
+func TestQueueAcceleratorPartitionRoundTrip(t *testing.T) {
+	plan := newQueuePlan(t, queuePlanValues{maxAccelerators: []acceleratorPlanValue{{
+		deviceClass: "NVIDIA_GPU", device: "nvidia-tesla-a100", partitionSize: "1g.5gb", count: 7,
+	}}})
+	var data QueueResourceModel
+	if diags := plan.Get(context.Background(), &data); diags.HasError() {
+		t.Fatalf("reading plan: %v", diags.Errors())
+	}
+	caps, diags := queueAcceleratorsFromTerraform(context.Background(), data.MaxAccelerators)
+	if diags.HasError() || len(caps) != 1 {
+		t.Fatalf("encoding caps: %v, %v", caps, diags.Errors())
+	}
+	if caps[0].GetAccelerator().GetPartitionSize() != "1g.5gb" || caps[0].GetCount() != 7 {
+		t.Fatalf("unexpected encoded cap: %v", caps[0])
+	}
+	result, diags := queueAcceleratorsToTerraform(context.Background(), caps)
+	if diags.HasError() || !result.Equal(data.MaxAccelerators) {
+		t.Fatalf("round trip changed caps: %v, diagnostics: %v", result, diags.Errors())
+	}
+}
+
 func TestQueueResource_UpdateDrainsWhenRequested(t *testing.T) {
 	var captured *queue.UpdateQueueStateRequest
 	r := &QueueResource{
@@ -874,19 +944,20 @@ func queueObjectType() tftypes.Object {
 }
 
 type queuePlanValues struct {
-	name                string
-	pool                string
-	clusters            []string
-	runConcurrency      int64
-	actionConcurrency   int64
-	depth               int64
-	priority            string
-	fairness            string
-	scheduling          string
-	maxResources        map[string]string
-	maxResourcesUnknown bool
-	maxAccelerators     []acceleratorPlanValue
-	drain               bool
+	name                   string
+	pool                   string
+	clusters               []string
+	runConcurrency         int64
+	actionConcurrency      int64
+	depth                  int64
+	priority               string
+	fairness               string
+	scheduling             string
+	maxResources           map[string]string
+	maxResourcesUnknown    bool
+	maxAccelerators        []acceleratorPlanValue
+	maxAcceleratorsUnknown bool
+	drain                  bool
 }
 
 type acceleratorPlanValue struct {
@@ -954,6 +1025,10 @@ func newQueuePlan(t *testing.T, v queuePlanValues) tfsdk.Plan {
 	if v.maxResourcesUnknown {
 		maxResources = tftypes.NewValue(tftypes.Map{ElementType: tftypes.String}, tftypes.UnknownValue)
 	}
+	maxAccelerators := acceleratorListValue(v.maxAccelerators)
+	if v.maxAcceleratorsUnknown {
+		maxAccelerators = tftypes.NewValue(tftypes.List{ElementType: queueAcceleratorObjectTftype()}, tftypes.UnknownValue)
+	}
 	return tfsdk.Plan{
 		Schema: queueSchema(t).Schema,
 		Raw: tftypes.NewValue(queueObjectType(), map[string]tftypes.Value{
@@ -968,7 +1043,7 @@ func newQueuePlan(t *testing.T, v queuePlanValues) tfsdk.Plan {
 			"fairness":           tftypes.NewValue(tftypes.String, v.fairness),
 			"scheduling":         tftypes.NewValue(tftypes.String, schedulingOrDefault(v.scheduling)),
 			"max_resources":      maxResources,
-			"max_accelerators":   acceleratorListValue(v.maxAccelerators),
+			"max_accelerators":   maxAccelerators,
 			"drain":              tftypes.NewValue(tftypes.Bool, v.drain),
 			"state":              tftypes.NewValue(tftypes.String, nil),
 			"cluster_managed":    tftypes.NewValue(tftypes.Bool, nil),
