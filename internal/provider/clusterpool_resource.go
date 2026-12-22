@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
@@ -17,8 +18,10 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-log/tflog"
+	"github.com/unionai/cloud/gen/pb-go/cluster"
 	"github.com/unionai/cloud/gen/pb-go/clusterpool"
 	"github.com/unionai/cloud/gen/pb-go/common"
+	"github.com/unionai/cloud/gen/pb-go/queue"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
@@ -39,14 +42,19 @@ var (
 )
 
 func NewClusterPoolResource() resource.Resource {
-	return &ClusterPoolResource{}
+	return &ClusterPoolResource{deleteTimeout: clusterPoolDeleteTimeout, pollInterval: clusterPoolPollInterval}
 }
 
 // ClusterPoolResource manages a cluster pool: the object store, secret store and image registry
 // its member clusters share. Clusters and queues are assigned to a pool by name.
 type ClusterPoolResource struct {
-	conn   clusterpool.ClusterPoolServiceClient
-	client *providerContext
+	conn     clusterpool.ClusterPoolServiceClient
+	clusters cluster.ClusterServiceClient
+	queues   queue.QueueServiceClient
+	client   *providerContext
+
+	deleteTimeout time.Duration
+	pollInterval  time.Duration
 }
 
 // ClusterPoolResourceModel describes the resource data model.
@@ -146,6 +154,8 @@ func (r *ClusterPoolResource) Configure(ctx context.Context, req resource.Config
 	}
 
 	r.conn = clusterpool.NewClusterPoolServiceClient(client.conn)
+	r.clusters = cluster.NewClusterServiceClient(client.conn)
+	r.queues = queue.NewQueueServiceClient(client.conn)
 	r.client = client
 }
 
@@ -320,8 +330,9 @@ func (r *ClusterPoolResource) Update(ctx context.Context, req resource.UpdateReq
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 }
 
-// Delete soft-deletes the pool. The control plane refuses while live clusters or queues are
-// assigned to it, and keeps the name reserved afterwards.
+// Delete soft-deletes the pool, first waiting for members that are being deleted. The control
+// plane refuses while live clusters or queues are assigned to it, and keeps the name reserved
+// afterwards.
 func (r *ClusterPoolResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
 	var data ClusterPoolResourceModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &data)...)
@@ -337,30 +348,9 @@ func (r *ClusterPoolResource) Delete(ctx context.Context, req resource.DeleteReq
 		return
 	}
 
-	deleteRequest := &clusterpool.DeleteRequest{Id: clusterPoolId(org, name)}
-	tflog.Debug(ctx, "Delete cluster pool request", map[string]interface{}{
-		"cluster_pool(delete)": deleteRequest,
-	})
-	if _, err := r.conn.Delete(ctx, deleteRequest); err != nil {
-		switch status.Code(err) {
-		case codes.NotFound:
-			return
-		case codes.FailedPrecondition:
-			resp.Diagnostics.AddError(
-				"Unable to delete cluster pool",
-				fmt.Sprintf(
-					"The control plane refused to delete cluster pool %q: %s\n\n"+
-						"A pool can only be deleted once no live cluster or queue is assigned to it. Move or delete them "+
-						"first, including the organization's `default` queue if it is in this pool. A cluster or queue that "+
-						"is still deleting counts as live; wait for it to finish, then run destroy again.",
-					name, err,
-				),
-			)
-			return
-		default:
-			resp.Diagnostics.Append(clusterPoolError("delete", org, name, err))
-			return
-		}
+	resp.Diagnostics.Append(r.deletePool(ctx, org, name)...)
+	if resp.Diagnostics.HasError() {
+		return
 	}
 
 	resp.Diagnostics.AddWarning(

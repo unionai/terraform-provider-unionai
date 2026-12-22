@@ -44,10 +44,15 @@ Terraform does not adopt a pool that already exists. If the name is taken, the a
 | Situation | Outcome |
 | --- | --- |
 | No live cluster or queue is assigned to the pool | Terraform deletes the pool, removes state, and warns that it was soft-deleted |
-| A live cluster or queue is assigned to the pool | Destroy fails and the resource stays in state |
+| Everything left in the pool is already `deleting` | Terraform waits up to 15 minutes for it to finish, then deletes the pool |
+| Anything else is in the pool, such as an active cluster or a drained queue | Destroy fails at once, names what is in the way, and the resource stays in state |
 | Pool is already deleted or missing | Terraform removes state |
 
-A cluster or queue that is still deleting counts as live. When a pool and its clusters are destroyed together, the pool can fail until the control plane has finished deleting the clusters. Run destroy again once it has. The organization's `default` queue also counts if it is in the pool: drain and delete it first.
+Waiting means a pool and its clusters can be destroyed together. If the wait times out or is interrupted, the resource stays in state and the error names what is still in the pool. Run destroy again to continue. The timeout is not configurable.
+
+The organization's `default` queue also counts if it is in the pool, and Terraform does not delete it for you: drain and delete it first.
+
+To tell what is in the pool, the API key must be able to view the organization's clusters and queues. If it cannot, destroy fails instead of waiting.
 
 ## Example Usage
 

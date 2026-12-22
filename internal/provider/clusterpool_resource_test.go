@@ -5,9 +5,12 @@ import (
 	"fmt"
 	"net"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/provider"
@@ -17,8 +20,10 @@ import (
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
+	"github.com/unionai/cloud/gen/pb-go/cluster"
 	"github.com/unionai/cloud/gen/pb-go/clusterpool"
 	"github.com/unionai/cloud/gen/pb-go/common"
+	"github.com/unionai/cloud/gen/pb-go/queue"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
@@ -36,6 +41,8 @@ const clusterPoolTestAddress = "unionai_cluster_pool.test"
 // replaces the whole config.
 type fakeClusterPoolServer struct {
 	clusterpool.UnimplementedClusterPoolServiceServer
+	cluster.UnimplementedClusterServiceServer
+	queue.UnimplementedQueueServiceServer
 
 	mu sync.Mutex
 	// callerOrg is the organization the API key acts in.
@@ -43,15 +50,22 @@ type fakeClusterPoolServer struct {
 	pools     map[string]*fakeClusterPoolRecord
 	// getFailures makes the next Get calls fail with Unavailable.
 	getFailures int
-	creates     int
-	updates     int
-	deletes     int
+	// listErr, when set, is returned by ListClusters.
+	listErr error
+	// onDelete runs at the start of every Delete, with the lock held.
+	onDelete func(attempt int)
+	attempts int
+	creates  int
+	updates  int
+	deletes  int
 }
 
 type fakeClusterPoolRecord struct {
-	config      *common.ClusterPoolConfig
-	liveMembers int
-	deleted     bool
+	config *common.ClusterPoolConfig
+	// clusters and queues are the live members, by name.
+	clusters map[string]cluster.ClusterState
+	queues   map[string]queue.QueueState
+	deleted  bool
 }
 
 func (s *fakeClusterPoolServer) toProto(name string, record *fakeClusterPoolRecord) *clusterpool.ClusterPool {
@@ -129,16 +143,72 @@ func (s *fakeClusterPoolServer) List(ctx context.Context, req *clusterpool.ListR
 func (s *fakeClusterPoolServer) Delete(ctx context.Context, req *clusterpool.DeleteRequest) (*clusterpool.DeleteResponse, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.attempts++
+	if s.onDelete != nil {
+		s.onDelete(s.attempts)
+	}
 	record, err := s.live(req.GetId().GetName())
 	if err != nil {
 		return nil, err
 	}
-	if record.liveMembers > 0 {
-		return nil, status.Errorf(codes.FailedPrecondition, "cluster pool has %d assigned cluster(s)", record.liveMembers)
+	if members := len(record.clusters) + len(record.queues); members > 0 {
+		return nil, status.Errorf(codes.FailedPrecondition, "cluster pool has %d member(s)", members)
 	}
 	s.deletes++
 	record.deleted = true
 	return &clusterpool.DeleteResponse{}, nil
+}
+
+// ListClusters and ListQueues return one member per page, in name order.
+func (s *fakeClusterPoolServer) ListClusters(ctx context.Context, req *cluster.ListRequest) (*cluster.ListResponse, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.listErr != nil {
+		return nil, s.listErr
+	}
+	var items []*cluster.Cluster
+	for pool, record := range s.pools {
+		for name, state := range record.clusters {
+			items = append(items, &cluster.Cluster{
+				Spec:        &cluster.Spec{Id: &common.ClusterIdentifier{Organization: s.callerOrg, Name: name}},
+				Pool:        &common.ClusterPoolIdentifier{Organization: s.callerOrg, Name: pool},
+				DrainStatus: &cluster.ClusterDrainStatus{OverallState: state},
+			})
+		}
+	}
+	slices.SortFunc(items, func(left, right *cluster.Cluster) int {
+		return strings.Compare(left.GetSpec().GetId().GetName(), right.GetSpec().GetId().GetName())
+	})
+	page, token := onePerPage(items, req.GetRequest().GetToken())
+	return &cluster.ListResponse{Clusters: page, Token: token}, nil
+}
+
+func (s *fakeClusterPoolServer) ListQueues(ctx context.Context, req *queue.ListQueuesRequest) (*queue.ListQueuesResponse, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var items []*queue.Queue
+	for pool, record := range s.pools {
+		for name, state := range record.queues {
+			items = append(items, &queue.Queue{
+				Id:     &common.QueueIdentifier{Organization: s.callerOrg, Name: name},
+				Spec:   &queue.QueueSpec{ClusterPoolName: pool},
+				Status: &queue.QueueStatus{State: state},
+			})
+		}
+	}
+	slices.SortFunc(items, func(left, right *queue.Queue) int {
+		return strings.Compare(left.GetId().GetName(), right.GetId().GetName())
+	})
+	page, token := onePerPage(items, req.GetRequest().GetToken())
+	return &queue.ListQueuesResponse{Queues: page, Token: token}, nil
+}
+
+func onePerPage[Item any](items []Item, token string) ([]Item, string) {
+	offset, _ := strconv.Atoi(token)
+	if offset >= len(items) {
+		return nil, ""
+	}
+	return items[offset : offset+1], strconv.Itoa(offset + 1)
 }
 
 // edit changes a pool behind Terraform's back.
@@ -174,7 +244,9 @@ func (p *clusterPoolTestProvider) Configure(ctx context.Context, req provider.Co
 }
 
 func (p *clusterPoolTestProvider) Resources(ctx context.Context) []func() frameworkresource.Resource {
-	return []func() frameworkresource.Resource{NewClusterPoolResource}
+	return []func() frameworkresource.Resource{func() frameworkresource.Resource {
+		return &ClusterPoolResource{deleteTimeout: 10 * time.Second, pollInterval: 5 * time.Millisecond}
+	}}
 }
 
 func (p *clusterPoolTestProvider) DataSources(ctx context.Context) []func() datasource.DataSource {
@@ -187,11 +259,23 @@ func newClusterPoolTestServer(t *testing.T, allowedOrgs ...string) (*fakeCluster
 	t.Helper()
 	requireTerraform(t)
 
+	fake, conn := startFakeClusterPoolServer(t)
+	factories := map[string]func() (tfprotov6.ProviderServer, error){
+		"unionai": providerserver.NewProtocol6WithError(&clusterPoolTestProvider{UnionaiProvider: UnionaiProvider{version: "test"}, conn: conn, allowedOrgs: allowedOrgs}),
+	}
+	return fake, factories
+}
+
+func startFakeClusterPoolServer(t *testing.T) (*fakeClusterPoolServer, *grpc.ClientConn) {
+	t.Helper()
+
 	fake := &fakeClusterPoolServer{callerOrg: "acme", pools: map[string]*fakeClusterPoolRecord{}}
 
 	listener := bufconn.Listen(1 << 20)
 	server := grpc.NewServer()
 	clusterpool.RegisterClusterPoolServiceServer(server, fake)
+	cluster.RegisterClusterServiceServer(server, fake)
+	queue.RegisterQueueServiceServer(server, fake)
 	go func() { _ = server.Serve(listener) }()
 	t.Cleanup(server.Stop)
 
@@ -203,11 +287,7 @@ func newClusterPoolTestServer(t *testing.T, allowedOrgs ...string) (*fakeCluster
 		t.Fatalf("dial fake server: %v", err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
-
-	factories := map[string]func() (tfprotov6.ProviderServer, error){
-		"unionai": providerserver.NewProtocol6WithError(&clusterPoolTestProvider{UnionaiProvider: UnionaiProvider{version: "test"}, conn: conn, allowedOrgs: allowedOrgs}),
-	}
-	return fake, factories
+	return fake, conn
 }
 
 // clusterPoolConfig renders a pool with the required attributes set, plus any extra lines.
@@ -467,23 +547,39 @@ func TestClusterPoolResource_DeletedOutsideTerraform(t *testing.T) {
 	})
 }
 
-// A pool with live members stays in state when its destroy is refused, and can be destroyed once
-// it is empty.
+// A pool with a live member stays in state when its destroy is refused. Once the member is being
+// deleted, destroy waits for it and succeeds.
 func TestClusterPoolResource_DestroyWithMembers(t *testing.T) {
 	fake, factories := newClusterPoolTestServer(t)
 
 	resource.UnitTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: factories,
+		CheckDestroy: fake.check("gpu", func(record *fakeClusterPoolRecord) error {
+			if !record.deleted {
+				return fmt.Errorf("pool was not deleted")
+			}
+			return nil
+		}),
 		Steps: []resource.TestStep{
 			{Config: clusterPoolConfig("gpu")},
 			{
-				PreConfig:   fake.edit("gpu", func(record *fakeClusterPoolRecord) { record.liveMembers = 1 }),
+				PreConfig: fake.edit("gpu", func(record *fakeClusterPoolRecord) {
+					record.clusters = map[string]cluster.ClusterState{"prod": cluster.ClusterState_CLUSTER_STATE_ACTIVE}
+				}),
 				Config:      clusterPoolConfig("gpu"),
 				Destroy:     true,
-				ExpectError: regexp.MustCompile(`Unable to delete cluster pool`),
+				ExpectError: regexp.MustCompile(`cluster "prod" \(active\)`),
 			},
 			{
-				PreConfig:        fake.edit("gpu", func(record *fakeClusterPoolRecord) { record.liveMembers = 0 }),
+				PreConfig: fake.edit("gpu", func(record *fakeClusterPoolRecord) {
+					record.clusters["prod"] = cluster.ClusterState_CLUSTER_STATE_DELETING
+					firstWait := fake.attempts
+					fake.onDelete = func(attempt int) {
+						if attempt > firstWait+3 {
+							record.clusters = nil
+						}
+					}
+				}),
 				Config:           clusterPoolConfig("gpu"),
 				ConfigPlanChecks: expectClusterPoolAction(plancheck.ResourceActionNoop),
 			},
