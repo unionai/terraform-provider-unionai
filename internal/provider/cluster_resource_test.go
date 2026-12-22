@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net"
-	"os/exec"
 	"regexp"
 	"sync"
 	"testing"
@@ -172,9 +171,7 @@ func (p *clusterTestProvider) DataSources(ctx context.Context) []func() datasour
 // `acme/batch` that holds its name in the queue namespace.
 func newClusterTestServer(t *testing.T, allowedOrgs ...string) (*fakeClusterServer, map[string]func() (tfprotov6.ProviderServer, error)) {
 	t.Helper()
-	if _, err := exec.LookPath("terraform"); err != nil {
-		t.Skip("terraform CLI not found in PATH")
-	}
+	requireTerraform(t)
 
 	fake := &fakeClusterServer{
 		clusters: map[string]*fakeClusterRecord{},
