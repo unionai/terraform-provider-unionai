@@ -130,9 +130,8 @@ func (r *ClusterPoolResource) Schema(ctx context.Context, req resource.SchemaReq
 				MarkdownDescription: "Image registry repository (host and path) the pool's clusters push to and pull from. If omitted, " +
 					"the control plane fills it in from the first member cluster that reports one.",
 				Validators: []validator.String{stringvalidator.LengthAtLeast(1)},
-				PlanModifiers: []planmodifier.String{
-					stringplanmodifier.UseStateForUnknown(),
-				},
+				// No UseStateForUnknown: a cluster can report a registry between plan and apply,
+				// and the applied value would then not match the planned one.
 			},
 		},
 	}
@@ -201,7 +200,7 @@ func (r *ClusterPoolResource) Create(ctx context.Context, req resource.CreateReq
 		return
 	}
 
-	resp.Diagnostics.Append(r.checkCallerOrg(ctx, org, name)...)
+	resp.Diagnostics.Append(r.checkCallerOrg(ctx, "create", org, name)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -238,7 +237,7 @@ func (r *ClusterPoolResource) Create(ctx context.Context, req resource.CreateReq
 	}
 
 	// Create returns nothing, so read the pool back to confirm where it landed.
-	got, err := r.conn.Get(ctx, &clusterpool.GetRequest{Id: clusterPoolId(org, name)})
+	got, err := r.readBack(ctx, org, name)
 	if err != nil {
 		// The pool exists now. Save what was sent so the next apply refreshes it rather than
 		// creating it again and failing with "already exists".
@@ -246,7 +245,8 @@ func (r *ClusterPoolResource) Create(ctx context.Context, req resource.CreateReq
 		resp.Diagnostics.AddWarning(
 			"Cluster pool created, but reading it back failed",
 			fmt.Sprintf("Cluster pool %q in organization %q was created, but reading it back failed: %s\n\n"+
-				"It is saved in state; the next plan or refresh reads it again.", name, org, err),
+				"It is saved in state; the next plan or refresh reads it again. If that reports an organization mismatch, "+
+				"the API key acts in a different organization and the pool was created there.", name, org, err),
 		)
 		resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 		return
@@ -397,9 +397,12 @@ func (r *ClusterPoolResource) get(ctx context.Context, org, name string) (*clust
 	}
 	got, err := r.conn.Get(ctx, &clusterpool.GetRequest{Id: clusterPoolId(org, name)})
 	if err != nil {
-		if status.Code(err) != codes.NotFound {
-			diags.Append(clusterPoolError("read", org, name, err))
+		if status.Code(err) == codes.NotFound {
+			// It may only be missing from the caller's organization, not from org. Treating that
+			// as deleted would drop a pool that still exists from state.
+			return nil, r.checkCallerOrg(ctx, "read", org, name)
 		}
+		diags.Append(clusterPoolError("read", org, name, err))
 		return nil, diags
 	}
 	if actual := got.GetClusterPool().GetId().GetOrganization(); actual != org {
@@ -409,17 +412,36 @@ func (r *ClusterPoolResource) get(ctx context.Context, org, name string) (*clust
 	return got.GetClusterPool(), diags
 }
 
-// checkCallerOrg refuses to create a pool when the control plane would put it in a different
-// organization. The only sign of the caller's organization is on the pools it already has, so
-// this cannot tell for an organization without any; Create checks again on the created pool.
-func (r *ClusterPoolResource) checkCallerOrg(ctx context.Context, org, name string) diag.Diagnostics {
+// readBackAttempts bounds the reads after a create.
+const readBackAttempts = 3
+
+// readBack reads a pool that was just created, retrying errors that may pass: this is the only
+// check of where the first pool in an organization landed.
+func (r *ClusterPoolResource) readBack(ctx context.Context, org, name string) (*clusterpool.GetResponse, error) {
+	for attempt := 1; ; attempt++ {
+		got, err := r.conn.Get(ctx, &clusterpool.GetRequest{Id: clusterPoolId(org, name)})
+		if err == nil || !isTransient(err) || attempt == readBackAttempts {
+			return got, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, err
+		case <-time.After(r.pollInterval):
+		}
+	}
+}
+
+// checkCallerOrg fails when the control plane acts in a different organization than org. The only
+// sign of the caller's organization is on the pools it already has, so this cannot tell for an
+// organization without any; Create checks again on the created pool.
+func (r *ClusterPoolResource) checkCallerOrg(ctx context.Context, action, org, name string) diag.Diagnostics {
 	var diags diag.Diagnostics
 	listed, err := r.conn.List(ctx, &clusterpool.ListRequest{
 		Organization: org,
 		Request:      &common.ListRequest{Limit: 1},
 	})
 	if err != nil {
-		diags.Append(clusterPoolError("create", org, name, err))
+		diags.Append(clusterPoolError(action, org, name, err))
 		return diags
 	}
 	for _, pool := range listed.GetClusterPools() {

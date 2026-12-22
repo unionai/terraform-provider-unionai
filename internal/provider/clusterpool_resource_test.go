@@ -470,6 +470,49 @@ func TestClusterPoolResource_AdoptsReportedImageRegistry(t *testing.T) {
 	})
 }
 
+// planCheckFunc runs between plan and apply.
+type planCheckFunc func()
+
+func (f planCheckFunc) CheckPlan(context.Context, plancheck.CheckPlanRequest, *plancheck.CheckPlanResponse) {
+	f()
+}
+
+// A registry reported between plan and apply must not fail the apply as inconsistent.
+func TestClusterPoolResource_ImageRegistryReportedBeforeApply(t *testing.T) {
+	fake, factories := newClusterPoolTestServer(t)
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{Config: clusterPoolConfig("gpu")},
+			{
+				Config: clusterPoolConfig("gpu", `object_store_uri = "s3://other"`),
+				ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+					planCheckFunc(fake.edit("gpu", func(record *fakeClusterPoolRecord) {
+						record.config.ImageRegistry = &common.ImageRegistry{Locator: "registry.example.com/reported"}
+					})),
+				}},
+				Check: resource.TestCheckResourceAttr(clusterPoolTestAddress, "image_registry", "registry.example.com/reported"),
+			},
+		},
+	})
+}
+
+// One failed read-back after create is retried rather than reported.
+func TestClusterPoolResource_ReadBackRetries(t *testing.T) {
+	fake, factories := newClusterPoolTestServer(t)
+	fake.getFailures = 1
+
+	// With no pool to list beforehand, only the read-back can catch the mismatch.
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{{
+			Config:      clusterPoolConfig("gpu", `org = "other"`),
+			ExpectError: regexp.MustCompile(`Cluster pool created in another organization`),
+		}},
+	})
+}
+
 // Update replaces the whole config on the server, so fields the provider does not know about have
 // to be sent back.
 func TestClusterPoolResource_UpdateKeepsUnknownFields(t *testing.T) {
@@ -591,7 +634,7 @@ func TestClusterPoolResource_DestroyWithMembers(t *testing.T) {
 // again.
 func TestClusterPoolResource_ReadBackFailsAfterCreate(t *testing.T) {
 	fake, factories := newClusterPoolTestServer(t)
-	fake.getFailures = 1
+	fake.getFailures = readBackAttempts
 
 	resource.UnitTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: factories,
@@ -673,6 +716,36 @@ func TestClusterPoolResource_OrgMismatch(t *testing.T) {
 				{PreConfig: moveCaller("acme"), Config: clusterPoolConfig("gpu")},
 			},
 		})
+	})
+}
+
+// The API key moves to an organization that has pools, but none of this name. The pool still exists
+// where it was, so it must not be dropped from state.
+func TestClusterPoolResource_NotFoundInAnotherOrg(t *testing.T) {
+	fake, factories := newClusterPoolTestServer(t)
+	moveCaller := func(org string, deleted bool) func() {
+		return func() {
+			fake.mu.Lock()
+			defer fake.mu.Unlock()
+			fake.callerOrg = org
+			fake.pools["gpu"].deleted = deleted
+			fake.pools["unrelated"] = &fakeClusterPoolRecord{config: storedPoolConfig()}
+		}
+	}
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{Config: clusterPoolConfig("gpu")},
+			{
+				PreConfig: moveCaller("other", true), Config: clusterPoolConfig("gpu"),
+				ExpectError: regexp.MustCompile(`Organization mismatch`),
+			},
+			{
+				PreConfig: moveCaller("acme", false), Config: clusterPoolConfig("gpu"),
+				ConfigPlanChecks: expectClusterPoolAction(plancheck.ResourceActionNoop),
+			},
+		},
 	})
 }
 
